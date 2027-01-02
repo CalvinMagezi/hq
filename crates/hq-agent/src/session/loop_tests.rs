@@ -2679,6 +2679,8 @@ async fn the_plan_note_hands_over_the_split_tool_it_names() {
 struct ScriptedRecall {
     answer: Option<&'static str>,
     asked: std::sync::Mutex<Vec<(String, Option<String>)>>,
+    /// The earlier turn notes each call was told the model can still read.
+    in_view: std::sync::Mutex<Vec<Vec<String>>>,
     shown: Vec<i64>,
 }
 
@@ -2692,6 +2694,7 @@ impl ScriptedRecall {
         Arc::new(Self {
             answer,
             asked: std::sync::Mutex::new(Vec::new()),
+            in_view: std::sync::Mutex::new(Vec::new()),
             shown,
         })
     }
@@ -2699,11 +2702,20 @@ impl ScriptedRecall {
 
 #[async_trait::async_trait]
 impl crate::session::TurnRecall for ScriptedRecall {
-    async fn recall(&self, message: &str, prior_message: Option<&str>) -> Option<String> {
+    async fn recall(
+        &self,
+        message: &str,
+        prior_message: Option<&str>,
+        in_view: &[&str],
+    ) -> Option<String> {
         self.asked
             .lock()
             .unwrap()
             .push((message.to_string(), prior_message.map(str::to_string)));
+        self.in_view
+            .lock()
+            .unwrap()
+            .push(in_view.iter().map(ToString::to_string).collect());
         self.answer.map(str::to_string)
     }
 
@@ -2866,6 +2878,11 @@ async fn recall_is_given_the_owners_previous_message_and_never_a_context_note() 
         ),
         "the note HQ added before the first message is not the owner's previous message"
     );
+    // The second call is told what the model can still read: the first turn's note.
+    let in_view = recall.in_view.lock().unwrap();
+    assert!(in_view[0].is_empty());
+    assert_eq!(in_view[1].len(), 1);
+    assert!(in_view[1][0].contains("- [1d ago] a memory"), "{in_view:?}");
 }
 
 #[tokio::test]

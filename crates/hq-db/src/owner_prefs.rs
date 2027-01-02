@@ -133,14 +133,17 @@ pub fn remove_drawn_signature(db: &Database) -> Result<()> {
 
 /// The stored value, or None when the owner never set it.
 pub fn get(db: &Database, key: &str) -> Result<Option<String>> {
-    db.with_conn(|c| {
-        Ok(c.query_row(
+    db.with_conn(|c| get_on(c, key))
+}
+
+fn get_on(conn: &rusqlite::Connection, key: &str) -> Result<Option<String>> {
+    Ok(conn
+        .query_row(
             "SELECT value FROM owner_prefs WHERE key = ?1",
             params![key],
             |r| r.get::<_, String>(0),
         )
         .optional()?)
-    })
 }
 
 /// Stores a value. A key or value this module does not know is refused.
@@ -165,7 +168,16 @@ pub fn three_moments(db: &Database) -> bool {
 
 /// Whether topics are on: the owner's answer when they gave one (on or off), else the config key.
 pub fn topics_on(db: &Database, config_on: bool) -> bool {
-    match get(db, TOPICS_ENABLED) {
+    topics_choice(get(db, TOPICS_ENABLED), config_on)
+}
+
+/// [`topics_on`] on a connection the caller holds.
+pub fn topics_on_conn(conn: &rusqlite::Connection, config_on: bool) -> bool {
+    topics_choice(get_on(conn, TOPICS_ENABLED), config_on)
+}
+
+fn topics_choice(stored: Result<Option<String>>, config_on: bool) -> bool {
+    match stored {
         Ok(Some(v)) if v == "true" => true,
         Ok(Some(v)) if v == "false" => false,
         _ => config_on,

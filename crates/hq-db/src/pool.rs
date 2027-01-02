@@ -408,6 +408,37 @@ impl Database {
         self.run(Some(wait), f)
     }
 
+    /// A read someone is waiting on, worthless after `deadline`: waiting for a connection or a
+    /// lock ends there, and a statement still running then is interrupted, so the thread doing it
+    /// comes back instead of finishing work nobody will use. Reads only: an interrupted write
+    /// would not be announced or undone here.
+    pub fn with_conn_until<F, T>(&self, deadline: std::time::Instant, f: F) -> Result<T>
+    where
+        F: FnOnce(&Connection) -> Result<T>,
+    {
+        /// Takes the deadline off a pooled connection again, also when the work panicked.
+        struct Bounded(r2d2::PooledConnection<SqliteConnectionManager>);
+        impl Drop for Bounded {
+            fn drop(&mut self) {
+                let _ = self.0.progress_handler(0, None::<fn() -> bool>);
+                let _ = self.0.busy_timeout(DEFAULT_BUSY_WAIT);
+            }
+        }
+        let left = || deadline.saturating_duration_since(std::time::Instant::now());
+        if left().is_zero() {
+            anyhow::bail!("out of time before the database was read");
+        }
+        let conn = self
+            .pool
+            .get_timeout(left())
+            .map_err(|e| anyhow::anyhow!("pool error: {}", e))?;
+        let mut conn = Bounded(conn);
+        conn.0.busy_timeout(left())?;
+        conn.0
+            .progress_handler(1_000, Some(move || std::time::Instant::now() >= deadline))?;
+        f(&conn.0)
+    }
+
     /// [`Self::with_conn`] on a blocking thread, for code that runs on an async worker. The
     /// closure may wait for the file's write lock (up to 30 seconds while the daemon writes);
     /// on a worker that would park a thread a phone has few of.
@@ -829,5 +860,52 @@ mod one_database_per_path_tests {
             })
             .unwrap();
         assert_eq!(has_marker, 0, "a fresh file, not the old pool");
+    }
+}
+
+#[cfg(test)]
+mod deadline_tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    const ENDLESS: &str =
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT COUNT(*) FROM n";
+
+    /// Mutation: the progress handler goes. The count then never returns.
+    #[test]
+    fn a_statement_still_running_at_the_deadline_is_stopped_and_the_connection_is_left_clean() {
+        let db = Database::open_memory().unwrap();
+        let started = Instant::now();
+        let out: Result<i64> = db.with_conn_until(started + Duration::from_millis(100), |c| {
+            Ok(c.query_row(ENDLESS, [], |r| r.get(0))?)
+        });
+        assert!(out.is_err());
+        assert!(started.elapsed() < Duration::from_secs(20));
+
+        // The same pool, with no deadline left on any of its connections.
+        for _ in 0..16 {
+            let sum: i64 = db
+                .with_conn(|c| {
+                    Ok(c.query_row(
+                        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n
+                          WHERE i < 10000) SELECT SUM(i) FROM n",
+                        [],
+                        |r| r.get(0),
+                    )?)
+                })
+                .unwrap();
+            assert_eq!(sum, 50_005_000);
+        }
+    }
+
+    #[test]
+    fn work_whose_time_is_already_up_is_not_started() {
+        let db = Database::open_memory().unwrap();
+        let mut ran = false;
+        let out = db.with_conn_until(Instant::now(), |_| {
+            ran = true;
+            Ok(())
+        });
+        assert!(out.is_err() && !ran);
     }
 }

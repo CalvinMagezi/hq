@@ -4,24 +4,43 @@
 //! mode the memories that fit the message are added to the same per-turn note as the tool hint, so
 //! the system prompt and the history before the note stay byte-identical and stay cached.
 //!
-//! It must never slow or fail a chat: the work runs off the async workers under a time limit,
-//! and any failure or timeout is simply silence.
+//! It must never slow or fail a chat: one deadline, counted from the moment the message arrives,
+//! covers the privacy check, the embedding and the search, the database work stops at it, and any
+//! failure or timeout is simply silence.
+//!
+//! A memory is left out only while a note the model can still read shows it as it reads now. A web
+//! or relay chat is rebuilt from the saved messages for every turn, which do not carry the notes,
+//! so there it is brought up again whenever it fits.
 
-use std::collections::HashSet;
+use std::future::Future;
 use std::path::Path;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use hq_core::config::MemoryRecall;
 use hq_db::memory_recall_log::{self, Entry};
-use hq_memory::recall::{Audience, RecallQuery, Recalled};
+use hq_memory::recall::{Around, Audience, RecallQuery, Recalled};
 
 use crate::session::{AgentSession, TurnRecall};
 
-/// How long recall may take before the message is sent without it.
+/// How long recall may take, from the message arriving, before it is sent without it.
 const BUDGET: Duration = Duration::from_millis(150);
-/// How long embedding the question may take. Past this the question goes by its words alone.
+/// The longest embedding the question may take. Past this the question goes by its words alone.
 const EMBED_BUDGET: Duration = Duration::from_millis(60);
+/// Time kept back for the word search: embedding only gets what is left over.
+const WORDS_RESERVE: Duration = Duration::from_millis(70);
+/// The meaning arm gives up this long before the deadline, so the words can still answer.
+const MEANING_MARGIN: Duration = Duration::from_millis(30);
+
+/// Makes the question's vector on this machine.
+type Embed = Arc<
+    dyn Fn(String) -> Pin<Box<dyn Future<Output = anyhow::Result<Vec<f32>>> + Send>> + Send + Sync,
+>;
+
+fn local_embed() -> Embed {
+    Arc::new(|text| Box::pin(async move { hq_memory::generate_embedding_local(&text).await }))
+}
 
 /// Look up memories for every prompt of `session`, in the way `mode` says. Only the owner's own
 /// sessions are given one (the caller checks), and `Recent` and `Off` need none.
@@ -41,7 +60,12 @@ pub fn wire_turn_recall(
     // machine: nothing is fetched here.
     let meaning = hq_core::config::HqConfig::load_cached().is_ok_and(|c| c.embeds_locally())
         && hq_memory::local_embed::is_ready();
-    if meaning && let Ok(runtime) = tokio::runtime::Handle::try_current() {
+    // A web chat is wired again for every message: once the model is loaded there is nothing to
+    // warm, and a greeting must not cost an embedding here either.
+    if meaning
+        && !hq_memory::local_embed::is_loaded()
+        && let Ok(runtime) = tokio::runtime::Handle::try_current()
+    {
         // Load the model in the background so a question never waits for it.
         runtime.spawn(async {
             let _ = hq_memory::generate_embedding_local("warm").await;
@@ -58,11 +82,8 @@ pub struct MemoryTurnRecall {
     db: hq_db::Database,
     mode: MemoryRecall,
     session_id: String,
-    /// Memories already shown in this session, so a long chat does not repeat itself. A web or
-    /// relay chat is rebuilt for every message and starts empty each time.
-    shown: Mutex<HashSet<i64>>,
-    /// Whether to also look by meaning, with the on-device model.
-    meaning: bool,
+    /// Set to also look by meaning.
+    embed: Option<Embed>,
     /// The memories shown by the last call, for the "remembered N notes" chip.
     last: Mutex<Vec<i64>>,
     /// The web chat this is for. If the owner marks it Private, nothing is looked up.
@@ -78,8 +99,7 @@ impl MemoryTurnRecall {
             db,
             mode,
             session_id,
-            shown: Mutex::new(HashSet::new()),
-            meaning: false,
+            embed: None,
             last: Mutex::new(Vec::new()),
             thread_id: None,
             budget: BUDGET,
@@ -102,7 +122,7 @@ impl MemoryTurnRecall {
 
     /// Also look by meaning. A question that cannot be embedded in time goes by its words alone.
     pub fn with_meaning(mut self, on: bool) -> Self {
-        self.meaning = on;
+        self.embed = on.then(local_embed);
         self
     }
 
@@ -112,88 +132,119 @@ impl MemoryTurnRecall {
             _ => "shadow",
         }
     }
+
+    /// Whether this message may be looked up. A mark that cannot be read in time counts as
+    /// private. Read every turn, so switching a chat to Private applies to the very next message,
+    /// and a message sent off the record is never used to look memories up either.
+    async fn may_look(&self, deadline: Instant) -> bool {
+        let Some(thread_id) = self.thread_id.clone() else {
+            return true;
+        };
+        let db = self.db.clone();
+        let read = tokio::task::spawn_blocking(move || {
+            db.with_conn_until(deadline, |conn| {
+                Ok(super::ingest::off_the_record_on(conn, &thread_id))
+            })
+        });
+        matches!(
+            tokio::time::timeout_at(deadline.into(), read).await,
+            Ok(Ok(Ok(false)))
+        )
+    }
+
+    /// The question's vector, if it can be had without eating the word search's time.
+    async fn vector(&self, message: &str, deadline: Instant) -> Option<Vec<f32>> {
+        let embed = self.embed.as_ref()?;
+        let spare = deadline
+            .saturating_duration_since(Instant::now())
+            .saturating_sub(WORDS_RESERVE);
+        let budget = spare.min(EMBED_BUDGET);
+        if budget.is_zero() {
+            return None;
+        }
+        tokio::time::timeout(budget, embed(message.to_string()))
+            .await
+            .ok()
+            .and_then(Result::ok)
+    }
+}
+
+/// The memories that came from the topic the owner is in (filed, or the router was sure): what
+/// was said there ranks a little higher. Topics off or no topic in front leaves recall as it was.
+fn from_topic(conn: &hq_db::Connection, thread_id: &str) -> Vec<i64> {
+    if !crate::fold::topic_index::enabled_on(conn) {
+        return Vec::new();
+    }
+    hq_db::topics::work::topic_in_front(conn, thread_id, chrono::Utc::now())
+        .and_then(|topic| match topic {
+            Some(t) => hq_db::topics::work::memory_ids(conn, &t.id, 200),
+            None => Ok(Vec::new()),
+        })
+        .unwrap_or_default()
 }
 
 #[async_trait::async_trait]
 impl TurnRecall for MemoryTurnRecall {
-    async fn recall(&self, message: &str, prior_message: Option<&str>) -> Option<String> {
+    async fn recall(
+        &self,
+        message: &str,
+        prior_message: Option<&str>,
+        in_view: &[&str],
+    ) -> Option<String> {
         let started = Instant::now();
-        // Read every turn, so switching a chat to Private applies to the very next message. A
-        // message sent off the record is never used to look memories up either.
-        let mut preferred: Vec<i64> = Vec::new();
-        if let Some(thread_id) = self.thread_id.clone() {
-            let db = self.db.clone();
-            let (private, from_topic) = tokio::task::spawn_blocking(move || {
-                if super::ingest::off_the_record(&db, Some(&thread_id)) {
-                    return (true, Vec::new());
-                }
-                // The topic the owner is in (filed, or the router was sure): what was said there
-                // ranks a little higher. Topics off or no topic in front leaves recall as it was.
-                let from_topic = if crate::fold::topic_index::enabled(&db) {
-                    db.with_conn(|conn| {
-                        match hq_db::topics::work::topic_in_front(
-                            conn,
-                            &thread_id,
-                            chrono::Utc::now(),
-                        )? {
-                            Some(t) => hq_db::topics::work::memory_ids(conn, &t.id, 200),
-                            None => Ok(Vec::new()),
-                        }
-                    })
-                    .unwrap_or_default()
-                } else {
-                    Vec::new()
-                };
-                (false, from_topic)
-            })
-            .await
-            .unwrap_or((true, Vec::new()));
-            if private {
-                return None;
-            }
-            preferred = from_topic;
+        let deadline = started + self.budget;
+        if !self.may_look(deadline).await {
+            return None;
         }
-        let exclude: Vec<i64> = self
-            .shown
-            .lock()
-            .map(|s| s.iter().copied().collect())
-            .unwrap_or_default();
-        let vector = if self.meaning {
-            tokio::time::timeout(EMBED_BUDGET, hq_memory::generate_embedding_local(message))
-                .await
-                .ok()
-                .and_then(Result::ok)
-        } else {
-            None
-        };
-        let (db, message, prior) = (
-            self.db.clone(),
-            message.to_string(),
-            prior_message.map(str::to_string),
-        );
+        // A greeting costs no embedding and no search.
+        if !hq_memory::recall::asks_about_something(message, prior_message) {
+            self.write_down(&[], 0, Some("asks about nothing"), started.elapsed(), false);
+            return None;
+        }
+        let vector = self.vector(message, deadline).await;
+        let (db, thread_id) = (self.db.clone(), self.thread_id.clone());
+        let (message, prior) = (message.to_string(), prior_message.map(str::to_string));
+        let in_view: Vec<String> = in_view.iter().map(ToString::to_string).collect();
         let work = tokio::task::spawn_blocking(move || {
-            let meaning = vector.as_deref().map(|vector| hq_memory::recall::Meaning {
-                vector,
-                model: hq_memory::LOCAL_EMBEDDING_MODEL,
-            });
-            hq_memory::recall::recall_preferring(
-                &db,
-                &RecallQuery {
-                    message: &message,
-                    prior_message: prior.as_deref(),
-                    audience: Audience::Owner,
-                    exclude: &exclude,
-                },
-                meaning,
-                &preferred,
-            )
+            db.with_conn_until(deadline, |conn| {
+                let preferred = thread_id
+                    .as_deref()
+                    .map(|id| from_topic(conn, id))
+                    .unwrap_or_default();
+                let in_view: Vec<&str> = in_view.iter().map(String::as_str).collect();
+                let meaning = vector.as_deref().map(|vector| hq_memory::recall::Meaning {
+                    vector,
+                    model: hq_memory::LOCAL_EMBEDDING_MODEL,
+                });
+                hq_memory::recall::recall_on(
+                    conn,
+                    &RecallQuery {
+                        message: &message,
+                        prior_message: prior.as_deref(),
+                        audience: Audience::Owner,
+                        exclude: &[],
+                    },
+                    meaning,
+                    &Around {
+                        preferred: &preferred,
+                        in_view: &in_view,
+                        meaning_until: deadline.checked_sub(MEANING_MARGIN),
+                    },
+                )
+            })
         });
 
-        let (recalled, failure) = match tokio::time::timeout(self.budget, work).await {
+        let (recalled, failure) = match tokio::time::timeout_at(deadline.into(), work).await {
             Ok(Ok(Ok(recalled))) => (recalled, None),
             Ok(Ok(Err(e))) => {
                 tracing::debug!(error = %e, "memory recall failed");
-                (Recalled::default(), Some("error"))
+                // The database stops the work at the same moment the wait for it ends.
+                let why = if Instant::now() >= deadline {
+                    "timed out"
+                } else {
+                    "error"
+                };
+                (Recalled::default(), Some(why))
             }
             Ok(Err(e)) => {
                 tracing::debug!(error = %e, "memory recall task failed");
@@ -214,9 +265,6 @@ impl TurnRecall for MemoryTurnRecall {
 
         if !shown_now {
             return None;
-        }
-        if let Ok(mut shown) = self.shown.lock() {
-            shown.extend(ids.iter().copied());
         }
         if let Ok(mut last) = self.last.lock() {
             *last = ids;
@@ -342,7 +390,9 @@ mod tests {
         let (db, id) = db_with_feeds();
         let recall = MemoryTurnRecall::for_test(db.clone(), MemoryRecall::Query, "s".into());
 
-        let note = recall.recall("When does Acme Feeds deliver?", None).await;
+        let note = recall
+            .recall("When does Acme Feeds deliver?", None, &[])
+            .await;
         let block = note.expect("a block");
         assert!(
             block.contains("Acme Feeds delivers on Thursdays"),
@@ -354,10 +404,10 @@ mod tests {
         wait_for_log_rows(&db, 1).await;
         wait_for("the use count to reach 1", || uses(&db, id) >= 1).await;
 
-        // The same memory is not shown a second time in this chat.
+        // While the model can still read that note, it is not said again.
         assert!(
             recall
-                .recall("When does Acme Feeds deliver?", None)
+                .recall("When does Acme Feeds deliver?", None, &[&block])
                 .await
                 .is_none()
         );
@@ -398,7 +448,7 @@ mod tests {
             .with_thread(Some(thread.clone()));
         assert!(
             recall
-                .recall("When does Acme Feeds deliver?", None)
+                .recall("When does Acme Feeds deliver?", None, &[])
                 .await
                 .is_none()
         );
@@ -411,7 +461,7 @@ mod tests {
             .with_thread(Some(thread));
         assert!(
             fresh
-                .recall("When does Acme Feeds deliver?", None)
+                .recall("When does Acme Feeds deliver?", None, &[])
                 .await
                 .is_some()
         );
@@ -429,7 +479,7 @@ mod tests {
         // Open: the memory comes up.
         assert!(
             recall
-                .recall("When does Acme Feeds deliver?", None)
+                .recall("When does Acme Feeds deliver?", None, &[])
                 .await
                 .is_some()
         );
@@ -442,7 +492,7 @@ mod tests {
             .with_thread(Some(thread));
         assert!(
             fresh
-                .recall("When does Acme Feeds deliver?", None)
+                .recall("When does Acme Feeds deliver?", None, &[])
                 .await
                 .is_none()
         );
@@ -459,7 +509,7 @@ mod tests {
         let recall = MemoryTurnRecall::for_test(db, MemoryRecall::Shadow, "s".into());
         assert!(
             recall
-                .recall("When does Acme Feeds deliver?", None)
+                .recall("When does Acme Feeds deliver?", None, &[])
                 .await
                 .is_none()
         );
@@ -471,7 +521,9 @@ mod tests {
         let (db, id) = db_with_feeds();
         let recall = MemoryTurnRecall::for_test(db.clone(), MemoryRecall::Shadow, "s".into());
 
-        let note = recall.recall("When does Acme Feeds deliver?", None).await;
+        let note = recall
+            .recall("When does Acme Feeds deliver?", None, &[])
+            .await;
 
         assert!(note.is_none(), "the model is shown nothing in shadow mode");
         wait_for_log_rows(&db, 1).await;
@@ -493,7 +545,7 @@ mod tests {
         let (db, _) = db_with_feeds();
         let recall = MemoryTurnRecall::for_test(db.clone(), MemoryRecall::Query, "s".into());
 
-        assert!(recall.recall("Hi", None).await.is_none());
+        assert!(recall.recall("Hi", None, &[]).await.is_none());
 
         wait_for_log_rows(&db, 1).await;
         let reason: Option<String> = db
@@ -518,7 +570,9 @@ mod tests {
         .unwrap();
         let recall = MemoryTurnRecall::for_test(db.clone(), MemoryRecall::Query, "s".into());
 
-        let note = recall.recall("When does Acme Feeds deliver?", None).await;
+        let note = recall
+            .recall("When does Acme Feeds deliver?", None, &[])
+            .await;
 
         assert!(note.is_none());
         wait_for_log_rows(&db, 1).await;
@@ -532,6 +586,145 @@ mod tests {
             })
             .unwrap();
         assert_eq!(reason.as_deref(), Some("error"));
+    }
+
+    /// An embedder that counts how often it is asked and answers with `answer`.
+    fn counting(
+        answer: fn() -> anyhow::Result<Vec<f32>>,
+    ) -> (Embed, Arc<std::sync::atomic::AtomicUsize>) {
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let seen = calls.clone();
+        let embed: Embed = Arc::new(move |_| {
+            seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Box::pin(async move { answer() })
+        });
+        (embed, calls)
+    }
+
+    #[tokio::test]
+    async fn a_greeting_is_never_embedded_and_a_short_follow_up_still_is() {
+        let (db, _) = db_with_feeds();
+        let (embed, calls) = counting(|| Ok(vec![0.0; 4]));
+        let mut recall = MemoryTurnRecall::for_test(db.clone(), MemoryRecall::Query, "s".into());
+        recall.embed = Some(embed);
+
+        for greeting in ["Hi", "Good morning!", "Thanks, that helps.", "ok"] {
+            assert!(recall.recall(greeting, None, &[]).await.is_none());
+        }
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+        wait_for_log_rows(&db, 4).await;
+
+        // Too short to stand alone, so the question before it says what it is about.
+        let note = recall
+            .recall("and Acme?", Some("When do feeds deliver?"), &[])
+            .await;
+        assert!(note.is_some());
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn an_embedder_that_fails_or_never_answers_leaves_the_words_to_answer() {
+        let (db, _) = db_with_feeds();
+        let failing: Embed = counting(|| Err(anyhow::anyhow!("no model"))).0;
+        let stuck: Embed = Arc::new(|_| Box::pin(std::future::pending()));
+        for embed in [failing, stuck] {
+            let mut recall =
+                MemoryTurnRecall::for_test(db.clone(), MemoryRecall::Query, "s".into());
+            recall.embed = Some(embed);
+            let started = Instant::now();
+            let note = recall
+                .recall("When does Acme Feeds deliver?", None, &[])
+                .await;
+            assert!(note.is_some_and(|n| n.contains("Thursdays")));
+            // Its own limit ends the wait, long before the whole budget of a test.
+            assert!(started.elapsed() < Duration::from_secs(20));
+        }
+    }
+
+    #[tokio::test]
+    async fn embedding_is_skipped_when_only_the_word_searchs_time_is_left() {
+        let (db, _) = db_with_feeds();
+        let (embed, calls) = counting(|| Ok(vec![0.0; 4]));
+        let mut recall = MemoryTurnRecall::new(db, MemoryRecall::Query, "s".into());
+        recall.embed = Some(embed);
+        recall.budget = WORDS_RESERVE;
+
+        let _ = recall
+            .recall("When does Acme Feeds deliver?", None, &[])
+            .await;
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+    }
+
+    /// Takes every connection of the pool, as a burst of writers would, until `free` is sent.
+    fn hold_every_connection(
+        db: &hq_db::Database,
+    ) -> (std::sync::mpsc::Sender<()>, std::thread::JoinHandle<()>) {
+        fn nest(db: &hq_db::Database, left: u32, ready: &dyn Fn()) {
+            if left == 0 {
+                return ready();
+            }
+            db.with_conn(|_| {
+                nest(db, left - 1, ready);
+                Ok(())
+            })
+            .unwrap();
+        }
+        let (free, freed) = std::sync::mpsc::channel::<()>();
+        let (ready, is_ready) = std::sync::mpsc::channel::<()>();
+        let db = db.clone();
+        let holder = std::thread::spawn(move || {
+            nest(&db, 8, &move || {
+                ready.send(()).unwrap();
+                let _ = freed.recv_timeout(Duration::from_secs(30));
+            });
+        });
+        is_ready.recv().unwrap();
+        (free, holder)
+    }
+
+    #[tokio::test]
+    async fn a_database_that_does_not_answer_costs_the_budget_and_no_more() {
+        let (db, _) = db_with_feeds();
+        let thread = db
+            .with_conn(|c| hq_db::chat::create_thread(c, "t", "user", "web"))
+            .unwrap()
+            .thread_id;
+        let (free, holder) = hold_every_connection(&db);
+        // With a chat, the privacy mark is the first read. Without one, the search is.
+        for thread_id in [Some(thread), None] {
+            let recall = MemoryTurnRecall::new(db.clone(), MemoryRecall::Query, "s".into())
+                .with_thread(thread_id);
+            let started = Instant::now();
+            let note = recall
+                .recall("When does Acme Feeds deliver?", None, &[])
+                .await;
+            assert!(
+                note.is_none(),
+                "a mark that cannot be read counts as private"
+            );
+            // 150 ms, with room for a loaded runner. The connections stay held for 30 s.
+            assert!(
+                started.elapsed() < Duration::from_secs(5),
+                "{:?}",
+                started.elapsed()
+            );
+        }
+        free.send(()).unwrap();
+        holder.join().unwrap();
+        // Only the search without a chat may write down that it ran out of time. The chat whose
+        // mark could not be read leaves nothing behind.
+        wait_for_log_rows(&db, 1).await;
+        grace().await;
+        let reason: (i64, Option<String>) = db
+            .with_conn(|c| {
+                Ok(c.query_row(
+                    "SELECT COUNT(*), MAX(silent_because) FROM memory_recall_log",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )?)
+            })
+            .unwrap();
+        assert_eq!(reason, (1, Some("timed out".to_string())));
     }
 
     #[test]

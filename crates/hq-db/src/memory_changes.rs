@@ -5,6 +5,7 @@
 use anyhow::Result;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
+use std::collections::HashSet;
 
 /// The longest note a question quotes, in characters.
 const QUOTE_CHARS: usize = 140;
@@ -123,14 +124,17 @@ pub fn recent(conn: &Connection, now: i64, limit: i64) -> Result<Vec<Change>> {
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-/// Whether the owner has said both notes of this pair are true.
-pub fn kept_both(conn: &Connection, new_id: i64, old_id: i64) -> Result<bool> {
-    Ok(conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM memory_changes
-          WHERE new_id = ?1 AND old_id = ?2 AND status = 'kept_both')",
-        params![new_id, old_id],
-        |r| r.get(0),
-    )?)
+/// The pairs the owner has said are both true, as `(new_id, old_id)`, where the newer note is one
+/// of `new_ids`. One read for a whole set of notes: recall compares every pair of its candidates.
+pub fn kept_both(conn: &Connection, new_ids: &[i64]) -> Result<HashSet<(i64, i64)>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT new_id, old_id FROM memory_changes
+          WHERE status = 'kept_both' AND new_id IN (SELECT value FROM json_each(?1))",
+    )?;
+    let rows = stmt.query_map([serde_json::to_string(new_ids)?], |r| {
+        Ok((r.get(0)?, r.get(1)?))
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
 /// The owner's answer. Replacing marks the older note out of date and moves its pin to the new
@@ -227,7 +231,7 @@ mod tests {
             assert!(!standing(conn, new).1);
 
             assert!(answer(conn, new, old, Answer::KeptBoth)?);
-            assert!(kept_both(conn, new, old)?);
+            assert!(kept_both(conn, &[new])?.contains(&(new, old)));
             assert_eq!(standing(conn, old).0, "active");
             assert!(!answer(conn, new, 9999, Answer::Replaced)?);
             Ok(())

@@ -9,12 +9,15 @@
 //! works with no network. It only reads memories the owner may be shown on their own (active, from
 //! the owner), and gives a guest nothing.
 
+use crate::same_fact::{self, Sentence};
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use hq_db::Database;
 use hq_db::memories_search::{View, search_any};
+use rusqlite::Connection;
 use rusqlite::types::Value;
 use std::collections::HashSet;
+use std::time::Instant;
 
 /// How many memories one message can bring up.
 pub const MAX_ITEMS: usize = 5;
@@ -369,68 +372,115 @@ pub fn recall_preferring(
     meaning: Option<Meaning<'_>>,
     preferred: &[i64],
 ) -> Result<Recalled> {
+    let around = Around {
+        preferred,
+        ..Around::default()
+    };
+    db.with_conn(|conn| recall_on(conn, query, meaning, &around))
+}
+
+/// What the caller knows beyond the question.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Around<'a> {
+    /// Memories from the topic the owner is in.
+    pub preferred: &'a [i64],
+    /// Turn notes the model can still read. A memory one of them already shows, as it reads
+    /// now, is left out, so a changed memory or one whose note was compacted away comes back.
+    pub in_view: &'a [&'a str],
+    /// When to give up on the meaning arm and answer from the words alone.
+    pub meaning_until: Option<Instant>,
+}
+
+/// Whether `message` gives recall anything to look for. A greeting or filler does not, so it
+/// costs no embedding and no search. A message too short to stand alone borrows `prior`.
+pub fn asks_about_something(message: &str, prior: Option<&str>) -> bool {
+    !query_terms(message, prior).is_empty()
+}
+
+fn query_terms(message: &str, prior: Option<&str>) -> Vec<Term> {
+    if says_nothing(message) {
+        return Vec::new();
+    }
+    let mut terms = terms_of(message);
+    // Too short to stand alone: the question before it says what it is about.
+    if terms.len() < 2
+        && let Some(prior) = prior
+    {
+        for t in terms_of(prior) {
+            if !terms.iter().any(|x| x.stem == t.stem) {
+                terms.push(t);
+            }
+        }
+    }
+    terms
+}
+
+/// [`recall_preferring`] on a connection the caller holds, for one under a time limit.
+pub fn recall_on(
+    conn: &Connection,
+    query: &RecallQuery<'_>,
+    meaning: Option<Meaning<'_>>,
+    around: &Around<'_>,
+) -> Result<Recalled> {
     if query.audience != Audience::Owner {
         return Ok(Recalled::silent("not the owner"));
     }
-    if says_nothing(query.message) {
-        return Ok(Recalled::silent("asks about nothing"));
-    }
-    let own = terms_of(query.message);
-    let terms = if own.len() >= 2 {
-        own
-    } else {
-        // Too short to stand alone: the question before it says what it is about.
-        let mut all = own;
-        if let Some(prior) = query.prior_message {
-            for t in terms_of(prior) {
-                if !all.iter().any(|x| x.stem == t.stem) {
-                    all.push(t);
-                }
-            }
-        }
-        all
-    };
+    let terms = query_terms(query.message, query.prior_message);
     if terms.is_empty() {
         return Ok(Recalled::silent("asks about nothing"));
     }
+    let shown = shown_lines(around.in_view);
 
     let words = terms
         .iter()
         .map(|t| t.word.as_str())
         .collect::<Vec<_>>()
         .join(" ");
-    let candidates = db.with_conn(|conn| {
-        let mut hits = search_any(conn, &words, View::Recall, CANDIDATES)?;
-        hits.retain(|h| !query.exclude.contains(&h.id));
-        let best = hits.iter().map(|h| h.score).fold(0.0_f64, f64::max);
-        let mut rows = Vec::new();
-        for hit in hits {
-            if let Some(row) = read_row(conn, hit.id)? {
-                rows.push((row, if best > 0.0 { hit.score / best } else { 0.0 }));
-            }
+    let mut hits = search_any(conn, &words, View::Recall, CANDIDATES)?;
+    hits.retain(|h| !query.exclude.contains(&h.id));
+    let mut candidates = Vec::new();
+    for hit in hits {
+        if let Some(row) = read_row(conn, hit.id)?
+            && !in_view(&shown, &row.summary)
+        {
+            candidates.push((row, hit.score));
         }
-        Ok(rows)
-    })?;
+    }
+    // Word scores are relative to the best of what may be brought up.
+    let best = candidates.iter().map(|(_, s)| *s).fold(0.0_f64, f64::max);
 
     let now = Utc::now();
     let mut scored: Vec<Scored> = candidates
         .into_iter()
-        .filter_map(|(row, lexical)| score(row, lexical, &terms, now))
+        .filter_map(|(row, raw)| {
+            let lexical = if best > 0.0 { raw / best } else { 0.0 };
+            score(row, lexical, &terms, now)
+        })
         .collect();
     if let Some(m) = meaning {
-        add_meaning(db, query, m, &terms, &mut scored, now)?;
+        let asked = Question {
+            terms: &terms,
+            exclude: query.exclude,
+            shown: &shown,
+            now,
+        };
+        // The words have already answered: a meaning arm that fails or runs long loses only
+        // what it would have added.
+        if let Err(e) = add_meaning(conn, &asked, m, around.meaning_until, &mut scored) {
+            tracing::debug!(error = %e, "recall answered from words alone");
+        }
     }
     if scored.is_empty() {
         return Ok(Recalled::silent("nothing fits"));
     }
     for s in &mut scored {
-        if preferred.contains(&s.id) {
+        if around.preferred.contains(&s.id) {
             s.score += TOPIC_BOOST;
         }
     }
     scored.sort_by(|a, b| b.score.total_cmp(&a.score).then(b.id.cmp(&a.id)));
     let mut scored = fold_repeats(scored);
-    let older = order_changes(db, &mut scored);
+    let older = order_changes(conn, &mut scored);
 
     let items: Vec<RecalledItem> = scored
         .into_iter()
@@ -547,39 +597,51 @@ fn not_useful_factor(count: i64) -> f64 {
     NOT_USEFUL_FACTOR.powi(count.clamp(0, 5) as i32)
 }
 
-/// Fold in what the question means: a memory both arms found is lifted by its closeness, and a
-/// memory only the meaning arm found is added when it is close enough on its own.
-fn add_meaning(
-    db: &Database,
-    query: &RecallQuery<'_>,
-    meaning: Meaning<'_>,
-    terms: &[Term],
-    scored: &mut Vec<Scored>,
+/// The parts of a question the meaning arm judges a memory against.
+struct Question<'a> {
+    terms: &'a [Term],
+    exclude: &'a [i64],
+    shown: &'a HashSet<&'a str>,
     now: DateTime<Utc>,
+}
+
+/// Fold in what the question means: a memory both arms found is lifted by its closeness, and a
+/// memory only the meaning arm found is added when it is close enough on its own. `scored` is
+/// changed only when all of it was done in time.
+fn add_meaning(
+    conn: &Connection,
+    asked: &Question<'_>,
+    meaning: Meaning<'_>,
+    until: Option<Instant>,
+    scored: &mut Vec<Scored>,
 ) -> Result<()> {
-    let near = db.with_conn(|conn| {
-        hq_db::memory_embeddings::nearest(
-            conn,
-            meaning.vector,
-            meaning.model,
-            MIN_MEANING_SIMILARITY,
-            MEANING_CANDIDATES,
-        )
-    })?;
+    let near = hq_db::memory_embeddings::nearest(
+        conn,
+        meaning.vector,
+        meaning.model,
+        MIN_MEANING_SIMILARITY,
+        MEANING_CANDIDATES,
+        until,
+    )?;
+    let mut lifted = Vec::new();
+    let mut added = Vec::new();
     for (id, similarity) in near {
-        if query.exclude.contains(&id) {
+        if asked.exclude.contains(&id) {
             continue;
         }
         let similarity = f64::from(similarity);
-        if let Some(s) = scored.iter_mut().find(|s| s.id == id) {
-            s.score += 0.15 * similarity;
-            continue;
+        if let Some(at) = scored.iter().position(|s| s.id == id) {
+            lifted.push((at, 0.15 * similarity));
+        } else if let Some(row) = read_row(conn, id)?
+            && !in_view(asked.shown, &row.summary)
+        {
+            added.push(score_by_meaning(row, similarity, asked.terms, asked.now));
         }
-        let Some(row) = db.with_conn(|conn| read_row(conn, id))? else {
-            continue;
-        };
-        scored.push(score_by_meaning(row, similarity, terms, now));
     }
+    for (at, by) in lifted {
+        scored[at].score += by;
+    }
+    scored.extend(added);
     Ok(())
 }
 
@@ -604,7 +666,8 @@ fn score_by_meaning(row: Row, similarity: f64, terms: &[Term], now: DateTime<Utc
         * not_useful_factor(row.not_useful);
     Scored {
         id: row.id,
-        summary: row.summary.clone(),
+        sentence: same_fact::read(&row.summary),
+        summary: row.summary,
         created_at: row.created_at,
         score,
         coverage: shared as f64 / terms.len().max(1) as f64,
@@ -612,7 +675,7 @@ fn score_by_meaning(row: Row, similarity: f64, terms: &[Term], now: DateTime<Utc
     }
 }
 
-fn read_row(conn: &rusqlite::Connection, id: i64) -> Result<Option<Row>> {
+fn read_row(conn: &Connection, id: i64) -> Result<Option<Row>> {
     let mut stmt = conn.prepare_cached(
         "SELECT id, COALESCE(NULLIF(summary, ''), content, ''), entities, topics, importance,
                 created_at, pinned, not_useful
@@ -643,6 +706,7 @@ fn read_row(conn: &rusqlite::Connection, id: i64) -> Result<Option<Row>> {
 struct Scored {
     id: i64,
     summary: String,
+    sentence: Sentence,
     created_at: String,
     score: f64,
     coverage: f64,
@@ -696,7 +760,8 @@ fn score(row: Row, lexical: f64, terms: &[Term], now: DateTime<Utc>) -> Option<S
 
     Some(Scored {
         id: row.id,
-        summary: row.summary.clone(),
+        sentence: same_fact::read(&row.summary),
+        summary: row.summary,
         created_at: row.created_at,
         score,
         coverage,
@@ -716,7 +781,7 @@ fn fold_repeats(sorted: Vec<Scored>) -> Vec<Scored> {
             } else {
                 (k, &candidate)
             };
-            crate::same_fact::covers(&newer.summary, &older.summary)
+            same_fact::read_covers(&newer.sentence, &older.sentence)
         });
         match twin {
             None => kept.push(candidate),
@@ -736,8 +801,11 @@ fn fold_repeats(sorted: Vec<Scored>) -> Vec<Scored> {
 
 /// Where a later memory may have changed an earlier one, the later one comes first and the earlier
 /// one is named in the returned list, unless the owner said both are true. Nothing is left out.
-fn order_changes(db: &Database, items: &mut [Scored]) -> Vec<i64> {
+fn order_changes(conn: &Connection, items: &mut [Scored]) -> Vec<i64> {
     let mut older = Vec::new();
+    let ids: Vec<i64> = items.iter().map(|s| s.id).collect();
+    // Read once, and only if some pair looks like a change.
+    let mut kept: Option<HashSet<(i64, i64)>> = None;
     for a in 0..items.len() {
         for b in a + 1..items.len() {
             let (new, old) = if items[b].when > items[a].when {
@@ -745,14 +813,14 @@ fn order_changes(db: &Database, items: &mut [Scored]) -> Vec<i64> {
             } else {
                 (a, b)
             };
-            if !crate::same_fact::may_replace(&items[new].summary, &items[old].summary) {
+            if !same_fact::read_may_replace(&items[new].sentence, &items[old].sentence) {
                 continue;
             }
             let (new_id, old_id) = (items[new].id, items[old].id);
-            let both_true = db
-                .with_conn(|c| hq_db::memory_changes::kept_both(c, new_id, old_id))
-                .unwrap_or(false);
-            if !both_true {
+            let both_true = kept.get_or_insert_with(|| {
+                hq_db::memory_changes::kept_both(conn, &ids).unwrap_or_default()
+            });
+            if !both_true.contains(&(new_id, old_id)) {
                 older.push(old_id);
                 if new > old {
                     items.swap(new, old);
@@ -785,6 +853,23 @@ fn render(items: &[RecalledItem]) -> String {
     out.push('\n');
     out.push_str(CLOSE_TAG);
     out
+}
+
+/// The memory lines of the recall blocks in `notes`, without their age labels.
+fn shown_lines<'a>(notes: &[&'a str]) -> HashSet<&'a str> {
+    notes
+        .iter()
+        .flat_map(|note| note.split(OPEN_TAG).skip(1))
+        .filter_map(|rest| rest.split_once(CLOSE_TAG))
+        .flat_map(|(block, _)| block.lines())
+        .filter_map(|line| line.strip_prefix("- [")?.split_once("] "))
+        .map(|(_, text)| text)
+        .collect()
+}
+
+/// Whether a block in view already shows this memory word for word.
+fn in_view(shown: &HashSet<&str>, summary: &str) -> bool {
+    !shown.is_empty() && shown.contains(escape(summary).as_str())
 }
 
 /// One line of plain text that cannot form a tag, whatever the memory held.
@@ -1594,5 +1679,97 @@ mod tests {
             pos(first).is_none() || pos(second) < pos(first),
             "the one marked not useful must not rank first: {ids:?}"
         );
+    }
+
+    fn ask_seeing(db: &Database, message: &str, in_view: &[&str]) -> Recalled {
+        let around = Around {
+            in_view,
+            ..Around::default()
+        };
+        db.with_conn(|c| {
+            recall_on(
+                c,
+                &RecallQuery {
+                    message,
+                    prior_message: None,
+                    audience: Audience::Owner,
+                    exclude: &[],
+                },
+                None,
+                &around,
+            )
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn a_memory_is_left_out_only_while_a_note_in_view_shows_it_as_it_reads_now() {
+        let db = db();
+        let feeds = add(
+            &db,
+            "Acme Feeds delivers <mash> on Thursdays",
+            &[],
+            &[],
+            0.5,
+        );
+        let depot = add(&db, "Acme Feeds has a depot by the bridge", &[], &[], 0.5);
+        let question = "What about Acme Feeds?";
+
+        let first = ask(&db, question);
+        assert_eq!(first.items.len(), 2);
+
+        // Both are in the note the model can still read.
+        let note = format!("[Context]\n{}\n- another part", first.block);
+        assert!(ask_seeing(&db, question, &[&note]).items.is_empty());
+
+        // The note was compacted away.
+        assert_eq!(ids(&ask_seeing(&db, question, &[])), ids(&first));
+
+        // The owner changed one of them: the new words come, the unchanged one stays out.
+        db.with_conn(|c| {
+            c.execute(
+                "UPDATE memories SET summary = ?1 WHERE id = ?2",
+                rusqlite::params!["Acme Feeds delivers mash on Fridays", feeds],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        let after = ask_seeing(&db, question, &[&note]);
+        assert_eq!(ids(&after), vec![feeds], "{depot} is still in view");
+        assert!(after.block.contains("Fridays"), "{}", after.block);
+
+        // The words outside a recall block say nothing about what was recalled.
+        let typed = format!("- [today] {}", "Acme Feeds has a depot by the bridge");
+        assert_eq!(ask_seeing(&db, question, &[&typed]).items.len(), 2);
+    }
+
+    #[test]
+    fn a_meaning_arm_out_of_time_leaves_the_words_answer() {
+        let db = db();
+        let feeds = add(&db, "Acme Feeds delivers on Thursdays", &[], &[], 0.5);
+        db.with_conn(|c| hq_db::memory_embeddings::store(c, feeds, "m", &[1.0, 0.0]))
+            .unwrap();
+        let got = db
+            .with_conn(|c| {
+                recall_on(
+                    c,
+                    &RecallQuery {
+                        message: "When does Acme Feeds deliver?",
+                        prior_message: None,
+                        audience: Audience::Owner,
+                        exclude: &[],
+                    },
+                    Some(Meaning {
+                        vector: &[1.0, 0.0],
+                        model: "m",
+                    }),
+                    &Around {
+                        meaning_until: Some(Instant::now()),
+                        ..Around::default()
+                    },
+                )
+            })
+            .unwrap();
+        assert_eq!(ids(&got), vec![feeds]);
     }
 }

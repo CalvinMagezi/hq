@@ -64,10 +64,18 @@ pub fn take(messages: &mut Vec<ChatMessage>) -> Option<String> {
 
 /// Whether Topics is on: the owner's own switch, or the config key.
 pub fn enabled(db: &Database) -> bool {
-    let config_on = hq_core::config::HqConfig::load_cached()
+    hq_db::owner_prefs::topics_on(db, config_on())
+}
+
+/// [`enabled`] on a connection the caller holds.
+pub(crate) fn enabled_on(conn: &hq_db::Connection) -> bool {
+    hq_db::owner_prefs::topics_on_conn(conn, config_on())
+}
+
+fn config_on() -> bool {
+    hq_core::config::HqConfig::load_cached()
         .map(|c| c.topics.enabled)
-        .unwrap_or(false);
-    hq_db::owner_prefs::topics_on(db, config_on)
+        .unwrap_or(false)
 }
 
 /// Adds the index to the end of `history` when `thread_id` is the main chat and Topics is on. A

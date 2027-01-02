@@ -71,6 +71,11 @@ pub fn is_ready() -> bool {
     MODEL_FILES.iter().all(|(name, _)| dir.join(name).is_file())
 }
 
+/// Whether the model is in memory, so there is nothing left to warm.
+pub fn is_loaded() -> bool {
+    MODEL.get().is_some()
+}
+
 /// Embed `text` on this machine, fetching and checking the model files on first use. A failed
 /// fetch or load is returned as an error and tried again on the next call.
 pub async fn generate_embedding_local(text: &str) -> Result<Vec<f32>> {
