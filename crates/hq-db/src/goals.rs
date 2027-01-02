@@ -298,19 +298,14 @@ pub fn set_post_cursor(conn: &Connection, id: &str, post: i64) -> Result<()> {
 
 /// Whether a goal that is running reports into the chat `thread_id`.
 pub fn running_in(conn: &Connection, thread_id: &str) -> Result<bool> {
-    let running = State::ALL
-        .into_iter()
-        .filter(|s| s.is_running())
-        .map(|s| format!("'{}'", s.as_str()))
-        .collect::<Vec<_>>()
-        .join(", ");
-    Ok(conn.query_row(
-        &format!(
-            "SELECT EXISTS(SELECT 1 FROM goals WHERE thread_id = ?1 AND state IN ({running}))"
-        ),
-        [thread_id],
-        |r| r.get(0),
-    )?)
+    let mut stmt = conn.prepare("SELECT state FROM goals WHERE thread_id = ?1")?;
+    let states = stmt.query_map([thread_id], |r| r.get::<_, String>(0))?;
+    for state in states {
+        if State::parse(&state?).is_some_and(State::is_running) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// An interview asks at most six questions on at most two cards. `scope` is the chat, `asked` the
