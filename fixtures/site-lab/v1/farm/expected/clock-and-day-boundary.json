@@ -1,0 +1,101 @@
+{
+  "applied_later": [],
+  "case": "clock-and-day-boundary",
+  "days": {
+    "2030-03-02": {
+      "complete": true,
+      "confirmed_total_ml": 4300,
+      "sessions": {
+        "s-0302-extra": {
+          "entries": [
+            {
+              "current": "ev-0503",
+              "disputed": false,
+              "history": [
+                "ev-0503"
+              ],
+              "observed_at": "2030-03-02T09:00:00+03:00",
+              "quantity_ml": 100
+            }
+          ],
+          "flags": [
+            "unexpected_session"
+          ],
+          "status": "confirmed",
+          "total_ml": 100
+        },
+        "s-0302-night": {
+          "entries": [
+            {
+              "current": "ev-0502",
+              "disputed": false,
+              "history": [
+                "ev-0501",
+                "ev-0502"
+              ],
+              "observed_at": "2030-02-01T00:00:00+03:00",
+              "quantity_ml": 4200
+            }
+          ],
+          "flags": [],
+          "status": "confirmed",
+          "total_ml": 4200
+        }
+      }
+    }
+  },
+  "derived": {
+    "content_digest": "sha256:618fa9d6a8038049a229d42646a3359ef5b260d6b6a4faa028f1253d970f53c2",
+    "generated_at": "2030-03-10T00:00:00+00:00",
+    "inputs": [
+      {
+        "digest": "sha256:99f6335a58c3cdf5ff8eb042a6084f8a67c8266f33edb032e740cee8c3777dfe",
+        "event_id": "ev-0501"
+      },
+      {
+        "digest": "sha256:cd6678f9772bde6fb35060b4d58f2dfcd781624a5a6dfe85b260c16a58aa860d",
+        "event_id": "ev-0502"
+      },
+      {
+        "digest": "sha256:53d0f0ea98a528c4b8383156933b39c6fade30504eff63676481a4cb0f4d76a5",
+        "event_id": "ev-0503"
+      }
+    ],
+    "rule_version": "milk-register-rules/1",
+    "scope": {
+      "register_id": "register-demo",
+      "site_id": "lab-01"
+    }
+  },
+  "event_flags": {
+    "ev-0502": [
+      "clock_uncertain"
+    ],
+    "ev-0503": [
+      "clock_uncertain"
+    ]
+  },
+  "held_unprocessed": [],
+  "quarantined": [],
+  "receipts": [
+    {
+      "event_id": "ev-0501",
+      "receipt": "rcpt-1-001",
+      "received_at": "2030-03-02T01:35:00+03:00",
+      "status": "accepted"
+    },
+    {
+      "event_id": "ev-0502",
+      "receipt": "rcpt-1-002",
+      "received_at": "2030-03-02T02:00:00+03:00",
+      "status": "accepted"
+    },
+    {
+      "event_id": "ev-0503",
+      "receipt": "rcpt-1-003",
+      "received_at": "2030-03-02T02:05:00+03:00",
+      "status": "accepted"
+    }
+  ],
+  "still_pending": []
+}

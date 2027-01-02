@@ -1,0 +1,40 @@
+{
+  "site": "lab-01",
+  "room": "r1",
+  "as_of_unix": 1898500000,
+  "dimensions": [
+    "room.width",
+    "room.length",
+    "room.height",
+    "door.width"
+  ],
+  "layouts": [
+    "layout-a",
+    "layout-b"
+  ],
+  "deliveries": [
+    "site/world/01-first-visit.ndjson",
+    "site/world/01-first-visit.ndjson",
+    "site/world/02-late-correction.ndjson",
+    "site/world/02-late-correction.ndjson",
+    "site/world/03-withdrawal.ndjson"
+  ],
+  "snapshot_deliveries": [
+    {
+      "batch": "site/snapshots/newer.ndjson",
+      "exported_at": 1898499900
+    },
+    {
+      "batch": "site/snapshots/older.ndjson",
+      "exported_at": 1898499800
+    },
+    {
+      "batch": "site/snapshots/smaller.ndjson",
+      "exported_at": 1898499950
+    },
+    {
+      "batch": "site/snapshots/newer.ndjson",
+      "exported_at": 1898499900
+    }
+  ]
+}

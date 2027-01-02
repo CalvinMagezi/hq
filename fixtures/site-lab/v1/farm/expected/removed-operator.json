@@ -1,0 +1,62 @@
+{
+  "applied_later": [],
+  "case": "removed-operator",
+  "days": {
+    "2030-03-01": {
+      "complete": false,
+      "confirmed_total_ml": null,
+      "sessions": {
+        "s-0301-am": {
+          "entries": [],
+          "flags": [],
+          "status": "missing"
+        }
+      }
+    }
+  },
+  "derived": {
+    "content_digest": "sha256:b6e850afe4fe0417e4ac3992c07fbe8db9b089ca8f050fafc3f0820e7ddc8d98",
+    "generated_at": "2030-03-10T00:00:00+00:00",
+    "inputs": [],
+    "rule_version": "milk-register-rules/1",
+    "scope": {
+      "register_id": "register-demo",
+      "site_id": "lab-01"
+    }
+  },
+  "event_flags": {},
+  "held_unprocessed": [
+    {
+      "corrects": null,
+      "event_id": "ev-0101",
+      "evidence_refs": [],
+      "observed_at": "2030-03-01T06:10:00+03:00",
+      "operator_ref": "op-gone",
+      "quantity_ml": 12500,
+      "recorded_at": "2030-03-01T06:18:00+03:00",
+      "register_id": "register-demo",
+      "schema": "site.milk.v1",
+      "session_id": "s-0301-am",
+      "site_id": "lab-01",
+      "source_device": "node-a",
+      "source_seq": 1
+    }
+  ],
+  "quarantined": [],
+  "receipts": [
+    {
+      "event_id": "ev-0101",
+      "reason": "operator_not_authorised",
+      "receipt": "rcpt-1-001",
+      "received_at": "2030-03-01T06:19:00+03:00",
+      "status": "pending"
+    },
+    {
+      "event_id": "ev-0101",
+      "receipt": "rcpt-1-001",
+      "received_at": "2030-03-01T06:19:00+03:00",
+      "status": "duplicate"
+    }
+  ],
+  "still_pending": []
+}

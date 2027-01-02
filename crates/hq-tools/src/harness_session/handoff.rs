@@ -12,14 +12,17 @@ use serde_json::{Value, json};
 use std::path::Path;
 use std::sync::Arc;
 
+use super::start_claim::{self, Holder};
 use super::{GoalText, Liveness, NewWatch, SpawnRequest};
-use crate::agent_host::{Host, HostBackend};
+use crate::agent_host::{AgentHostError, AgentInfo, Host, HostBackend};
 use crate::task_placement::{Placement, create_task_in};
 use hq_tool_api::util::generate_id;
 
 const CREATED_BY: &str = "mcp-handoff";
 pub(super) const DEFAULT_SPACE: &str = "personal";
 const DEFAULT_INITIATIVE: &str = "Inbox";
+/// Hex digits that tell this session's id apart.
+const SESSION_TAIL: usize = 10;
 pub(super) const ACCEPTANCE_HEADING: &str = "Acceptance criteria:";
 
 /// The acceptance criteria a task's description carries under `ACCEPTANCE_HEADING`, if any.
@@ -27,10 +30,6 @@ pub(super) fn acceptance_of(description: &str) -> Option<String> {
     let (_, after) = description.split_once(ACCEPTANCE_HEADING)?;
     non_blank(after).map(str::to_string)
 }
-
-/// Two handoffs for the same work must not both find "no session yet" and each
-/// start one, so the check and the launch run under one lock per process.
-static HANDOFF_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// What the caller asked for. Blank strings count as absent. Owned, because the
 /// handoff runs on its own task (see `handoff`).
@@ -167,30 +166,34 @@ fn resolve_or_file_task(db: &Arc<Database>, req: &HandoffRequest) -> Result<(t::
         non_blank(&req.initiative).unwrap_or(DEFAULT_INITIATIVE),
     );
     let narrowed = super::narrow::active();
+    // One write transaction: handoffs file at the same moment, and an initiative must not be
+    // made twice nor a task read as clean before its mark lands.
     db.with_conn(|c| {
-        let (task, created) = create_task_in(
-            c,
-            &generate_id("tk"),
-            None,
-            &Placement {
-                space_id: space,
-                folder_name: None,
-                initiative_name: initiative,
-            },
-            &t::NewTask {
-                title,
-                description: &description,
-                created_by: CREATED_BY,
-                external_id: external,
-                ..Default::default()
-            },
-        )?;
-        if !created {
-            super::mission::resolve_task(c, &task.id)?;
-        } else if narrowed {
-            t::mark_origin_tainted(c, &task.id)?;
-        }
-        Ok((task, created))
+        t::in_write_tx(c, |c| {
+            let (task, created) = create_task_in(
+                c,
+                &generate_id("tk"),
+                None,
+                &Placement {
+                    space_id: space,
+                    folder_name: None,
+                    initiative_name: initiative,
+                },
+                &t::NewTask {
+                    title,
+                    description: &description,
+                    created_by: CREATED_BY,
+                    external_id: external,
+                    ..Default::default()
+                },
+            )?;
+            if !created {
+                super::mission::resolve_task(c, &task.id)?;
+            } else if narrowed {
+                t::mark_origin_tainted(c, &task.id)?;
+            }
+            Ok((task, created))
+        })
     })
 }
 
@@ -222,12 +225,72 @@ fn live_session_for(
         }))
 }
 
-/// Ids of the sessions working on a task, so a failed call can tell "nothing was started" from
-/// "a session exists but the call failed after creating it".
-fn sessions_of_task(db: &Arc<Database>, task_id: &str) -> Vec<String> {
-    db.with_conn(|c| registry::list_for_mission(c, task_id))
-        .map(|rows| rows.into_iter().map(|r| r.id).collect())
-        .unwrap_or_default()
+/// A helper an earlier, cut-off start of this task may have left on a computer with no record.
+/// Nothing else is started until that computer says it is not there, or it is closed.
+async fn settle_cut_off(db: &Arc<Database>, host: &Host, cut_off: &Holder) -> Result<()> {
+    let recorded = db.with_conn(|c| registry::get(c, &cut_off.session))?;
+    // With a row it is found, and judged, like any other session of the task.
+    if recorded.is_some() {
+        return Ok(());
+    }
+    let (db, host, cut_off) = (db.clone(), host.clone(), cut_off.clone());
+    crate::agent_host::blocking(move || close_untracked(&db, &host, &cut_off)).await?
+}
+
+fn close_untracked(db: &Arc<Database>, host: &Host, cut_off: &Holder) -> Result<()> {
+    let on = &cut_off.host;
+    let unknown = |why: String| {
+        anyhow!(
+            "an earlier start of this task on computer '{on}' was cut off and HQ cannot tell whether its helper is running ({why}). Nothing was started, so two helpers never work on it at once. Try again when '{on}' can be reached."
+        )
+    };
+    let there = if on == host.name() {
+        host.clone()
+    } else if !crate::agent_host::is_known_host(on) {
+        // Removed from HQ: there is no way left to ask, and HQ no longer runs anything there.
+        tracing::warn!(session = %cut_off.session, host = %on, "a cut-off start's computer was removed");
+        return Ok(());
+    } else {
+        crate::agent_host::host(Some(on)).map_err(|e| unknown(e.to_string()))?
+    };
+    let Some(agent) =
+        running_agent(&there, &cut_off.session).map_err(|e| unknown(e.to_string()))?
+    else {
+        return Ok(());
+    };
+    // Its own launch may have recorded it while the computer was being asked.
+    if db
+        .with_conn(|c| registry::get(c, &cut_off.session))?
+        .is_some()
+    {
+        return Ok(());
+    }
+    there
+        .close_workspace(&agent.workspace_id)
+        .map_err(|e| unknown(format!("it is there and could not be closed: {e}")))?;
+    tracing::info!(session = %cut_off.session, host = %on, "closed a helper a cut-off start left behind");
+    Ok(())
+}
+
+fn running_agent(
+    host: &Host,
+    session_id: &str,
+) -> std::result::Result<Option<AgentInfo>, AgentHostError> {
+    Ok(host
+        .agents()?
+        .into_iter()
+        .find(|a| a.name.as_deref() == Some(session_id) && !a.exited))
+}
+
+/// Whether a start that failed may all the same have left a helper running. A computer that
+/// answers and does not list it says no; one that cannot be reached cannot say.
+async fn may_still_run(host: &Host, session_id: &str) -> bool {
+    let (host, id) = (host.clone(), session_id.to_string());
+    match crate::agent_host::blocking(move || running_agent(&host, &id)).await {
+        Ok(Ok(agent)) => agent.is_some(),
+        Ok(Err(AgentHostError::Api { .. })) => false,
+        Ok(Err(AgentHostError::Unreachable { .. })) | Err(_) => true,
+    }
 }
 
 fn existing_report(
@@ -264,9 +327,13 @@ fn existing_report(
 /// A failure after the task exists leaves it in place and says so, so a retry
 /// with the same `external_id` picks it up.
 ///
+/// Handoffs of different tasks run side by side. Starts of one task take turns
+/// (`start_claim`), so a repeated or simultaneous call finds the first one's
+/// session instead of starting a second, in this process or another.
+///
 /// The whole handoff runs on its own task: an MCP client that disconnects
-/// mid-launch drops this future, and the thread, task and process-wide lock
-/// must still be settled. The launch itself is bounded below the client's
+/// mid-launch drops this future, and the thread, task and claim must still be
+/// settled. The launch itself is bounded below the client's
 /// transport limit (`ScriptedHost::launch_bound`), so a caller normally gets the
 /// real error rather than a timeout.
 pub async fn handoff(db: &Arc<Database>, host: Host, req: HandoffRequest) -> Result<Value> {
@@ -281,8 +348,7 @@ pub async fn handoff(db: &Arc<Database>, host: Host, req: HandoffRequest) -> Res
 async fn run_handoff(db: &Arc<Database>, host: Host, req: HandoffRequest) -> Result<Value> {
     super::require_cwd(Some(&req.cwd))?;
     // Checked before a task or thread is filed, so a model the harness cannot take leaves nothing behind.
-    super::resolve(&req.harness)?.with_model(non_blank(&req.model))?;
-    let _guard = HANDOFF_LOCK.lock().await;
+    let harness = super::resolve(&req.harness)?.with_model(non_blank(&req.model))?;
 
     let (task, created) = resolve_or_file_task(db, &req)?;
     let task_ref = format!(
@@ -291,12 +357,33 @@ async fn run_handoff(db: &Arc<Database>, host: Host, req: HandoffRequest) -> Res
         if created { "filed" } else { "reused" }
     );
 
+    // The id is settled now, so a start that is cut off can be looked for by name.
+    let tail = uuid::Uuid::new_v4().simple().to_string()[..SESSION_TAIL].to_string();
+    let me = Holder {
+        session: super::session_id_with_tail(&harness.name, &tail),
+        host: host.name().to_string(),
+        owns: Vec::new(),
+    };
+    // Only another start of this same task is waited for.
+    let wait = host.launch_bound() + start_claim::WAIT_MARGIN;
+    let (mut claim, cut_off) = start_claim::task(db, &task.id, &me, wait).await?;
+    if let Some(cut_off) = cut_off {
+        // A refusal here leaves the claim as it was found, for the next call to look into.
+        settle_cut_off(db, &host, &cut_off).await?;
+        claim.now_names(&me)?;
+    }
+
     let tid = task.id.clone();
     let (db2, host2) = (db.clone(), host.clone());
     let found = crate::agent_host::blocking(move || live_session_for(&db2, &host2, &tid)).await??;
     if let Some(live) = found {
         return Ok(existing_report(&task, created, live));
     }
+    // Read again: it may have been finished while this waited its turn.
+    let task = db.with_conn(|c| {
+        let id = super::mission::resolve_task(c, &task.id)?;
+        t::get_task(c, &id)?.ok_or_else(|| anyhow!("task {id} vanished"))
+    })?;
 
     // Asked for in a topic's own chat, the session reports there, so the work stays with its subject.
     // From anywhere else it reports to the one main chat: there is no chat list to find a new one
@@ -308,14 +395,31 @@ async fn run_handoff(db: &Arc<Database>, host: Host, req: HandoffRequest) -> Res
             tracing::debug!("topic for a handed-off task was not noted: {e:#}");
         }
     }
-    let sessions_before = sessions_of_task(db, &task.id);
     let prompt = super::brief::typed_by_handoff(&req.prompt, &req.description, &req.acceptance)
         .unwrap_or_else(|| default_prompt(&task, &req.acceptance));
-    let spawned = super::spawn_on(
+    let origin = non_blank(&req.origin);
+    // Handoffs run side by side, so a place under the origin's cap is taken, not just looked at.
+    let _place = match origin {
+        Some(origin) => Some(start_claim::origin(db, origin, &me, |c| {
+            super::origin::room_for_origin(c, origin)
+        })?),
+        None => None,
+    };
+    // Asked before anything is sent: a computer that is already away was sent nothing, so a
+    // failure there is not a start nobody knows the outcome of.
+    let probe = host.clone();
+    let me_id = me.session.clone();
+    if let Err(e @ AgentHostError::Unreachable { .. }) =
+        crate::agent_host::blocking(move || running_agent(&probe, &me_id)).await?
+    {
+        return Err(launch_failure(&me, &task_ref, false, false, &e.into()));
+    }
+    claim.launching();
+    let spawned = super::spawn_on_as(
         db,
         host.clone(),
         SpawnRequest {
-            origin: non_blank(&req.origin),
+            origin,
             host: Some(host.name()),
             harness: &req.harness,
             prompt: Some(&prompt),
@@ -341,18 +445,23 @@ async fn run_handoff(db: &Arc<Database>, host: Host, req: HandoffRequest) -> Res
             owns: &req.owns,
             policy: non_blank(&req.policy),
         },
+        Some(&tail),
     )
     .await;
     let mut session = match spawned {
-        Ok(session) => session,
+        Ok(session) => {
+            claim.settle();
+            session
+        }
         Err(e) => {
-            return Err(launch_failure(
-                db,
-                &task.id,
-                &sessions_before,
-                &task_ref,
-                &e,
-            ));
+            let recorded = db.with_conn(|c| registry::get(c, &me.session))?.is_some();
+            let unsure = !recorded && may_still_run(&host, &me.session).await;
+            if unsure {
+                claim.leave_unsettled();
+            } else {
+                claim.settle();
+            }
+            return Err(launch_failure(&me, &task_ref, recorded, unsure, &e));
         }
     };
 
@@ -379,26 +488,31 @@ async fn run_handoff(db: &Arc<Database>, host: Host, req: HandoffRequest) -> Res
 }
 
 /// Say what a failed launch left behind. Usually nothing was started: the task was never moved,
-/// because only a recorded launch starts it. If a session row appeared anyway (the failure came
-/// after it was recorded) it stays tracked and the error says so.
+/// because only a recorded launch starts it. A session that was recorded anyway stays tracked,
+/// and a computer that cannot say what it is running is never reported as running nothing.
 fn launch_failure(
-    db: &Arc<Database>,
-    task_id: &str,
-    sessions_before: &[String],
+    me: &Holder,
     task_ref: &str,
+    recorded: bool,
+    unsure: bool,
     cause: &anyhow::Error,
 ) -> anyhow::Error {
-    let started: Vec<String> = sessions_of_task(db, task_id)
-        .into_iter()
-        .filter(|id| !sessions_before.contains(id))
-        .collect();
-    if !started.is_empty() {
+    let (id, host) = (&me.session, &me.host);
+    if recorded {
         return anyhow!(
-            "session {} was started for task {task_ref} but the call failed afterwards: {cause:#}. The session is tracked; check it with harness_session_status before retrying.",
-            started.join(", ")
+            "session {id} was started for task {task_ref} but the call failed afterwards: {cause:#}. The session is tracked; check it with harness_session_status before retrying."
+        );
+    }
+    if unsure {
+        return anyhow!(
+            "the start for task {task_ref} was cut off and HQ cannot tell whether a helper is running on computer '{host}': {cause:#}. Make the same call again once it can be reached: HQ looks there first and never runs two."
         );
     }
     anyhow!(
         "no session was started for task {task_ref}: {cause:#}. Retry the same call to reuse the task; nothing has run."
     )
 }
+
+#[cfg(test)]
+#[path = "handoff_tests.rs"]
+mod tests;

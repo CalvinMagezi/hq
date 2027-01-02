@@ -987,6 +987,12 @@ pub fn native_host_names() -> Vec<String> {
         .collect()
 }
 
+/// Whether `name` is this machine's host or a remote HQ still has, desktop terminals included.
+pub fn is_known_host(name: &str) -> bool {
+    let base = name.strip_suffix(DESK_SUFFIX).unwrap_or(name);
+    is_own_host(base) || native_host_names().iter().any(|n| n == base)
+}
+
 /// This machine's host plus every configured remote.
 pub fn all_hosts() -> anyhow::Result<Vec<Host>> {
     let cfg = HqConfig::load_cached()

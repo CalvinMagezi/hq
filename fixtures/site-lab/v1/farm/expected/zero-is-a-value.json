@@ -1,0 +1,55 @@
+{
+  "applied_later": [],
+  "case": "zero-is-a-value",
+  "days": {
+    "2030-03-01": {
+      "complete": true,
+      "confirmed_total_ml": 0,
+      "sessions": {
+        "s-0301-am": {
+          "entries": [
+            {
+              "current": "ev-0201",
+              "disputed": false,
+              "history": [
+                "ev-0201"
+              ],
+              "observed_at": "2030-03-01T06:10:00+03:00",
+              "quantity_ml": 0
+            }
+          ],
+          "flags": [],
+          "status": "confirmed",
+          "total_ml": 0
+        }
+      }
+    }
+  },
+  "derived": {
+    "content_digest": "sha256:fa25cfb17c56401cd7e3ba68db8bf239426e4d427224b754476ed9dc317ae181",
+    "generated_at": "2030-03-10T00:00:00+00:00",
+    "inputs": [
+      {
+        "digest": "sha256:2fe113d1862cc7221c5a2b76e0b75aa4299abd3e7950a78a83a49078d59fbafd",
+        "event_id": "ev-0201"
+      }
+    ],
+    "rule_version": "milk-register-rules/1",
+    "scope": {
+      "register_id": "register-demo",
+      "site_id": "lab-01"
+    }
+  },
+  "event_flags": {},
+  "held_unprocessed": [],
+  "quarantined": [],
+  "receipts": [
+    {
+      "event_id": "ev-0201",
+      "receipt": "rcpt-1-001",
+      "received_at": "2030-03-01T06:19:00+03:00",
+      "status": "accepted"
+    }
+  ],
+  "still_pending": []
+}

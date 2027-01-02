@@ -1,0 +1,168 @@
+{
+  "attachments": {
+    "missing": [
+      "r1-photo.jpg"
+    ],
+    "present": [
+      "r1-sketch.txt"
+    ]
+  },
+  "bundle": [
+    {
+      "attempt": "wrong receiver",
+      "reason": "wrong_recipient",
+      "status": "rejected"
+    },
+    {
+      "attempt": "grant expired",
+      "reason": "grant_expired",
+      "status": "rejected"
+    },
+    {
+      "attempt": "interrupted",
+      "reason": "incomplete",
+      "status": "pending"
+    },
+    {
+      "attempt": "damaged",
+      "reason": "digest_mismatch",
+      "status": "rejected"
+    },
+    {
+      "attempt": "complete",
+      "status": "accepted"
+    },
+    {
+      "attempt": "second courier",
+      "status": "duplicate"
+    }
+  ],
+  "capabilities": {
+    "expired": [
+      "node-b"
+    ],
+    "live": [
+      "node-a",
+      "node-c"
+    ]
+  },
+  "deliveries": [
+    {
+      "batch": "site/world/01-first-visit.ndjson",
+      "new_records": 20
+    },
+    {
+      "batch": "site/world/01-first-visit.ndjson",
+      "new_records": 0
+    },
+    {
+      "batch": "site/world/02-late-correction.ndjson",
+      "new_records": 2
+    },
+    {
+      "batch": "site/world/02-late-correction.ndjson",
+      "new_records": 0
+    },
+    {
+      "batch": "site/world/03-withdrawal.ndjson",
+      "new_records": 1
+    }
+  ],
+  "dimensions": {
+    "door.width": {
+      "state": "withdrawn"
+    },
+    "room.height": {
+      "state": "unknown"
+    },
+    "room.length": {
+      "inputs": [
+        "as:r1-length-1"
+      ],
+      "state": "known",
+      "unit": "mm",
+      "value": 4000
+    },
+    "room.width": {
+      "inputs": [
+        "as:r1-width-2"
+      ],
+      "state": "known",
+      "unit": "mm",
+      "value": 3200
+    }
+  },
+  "layouts": {
+    "layout-a": {
+      "approved": false,
+      "blocked_by": [],
+      "floor_area_mm2": 12800000,
+      "inputs": [
+        "as:r1-length-1",
+        "as:r1-width-2"
+      ]
+    },
+    "layout-b": {
+      "approved": false,
+      "blocked_by": [
+        "room.height"
+      ]
+    }
+  },
+  "model_binding": {
+    "missing_bindings": [
+      "shelf-1"
+    ]
+  },
+  "snapshots": {
+    "inventory": {
+      "inventory.bench": 1,
+      "inventory.shelf": 3,
+      "inventory.stool": 1
+    },
+    "outcomes": [
+      {
+        "batch_id": "inventory-2",
+        "status": "accepted"
+      },
+      {
+        "batch_id": "inventory-1",
+        "reason": "stale_snapshot",
+        "status": "rejected"
+      },
+      {
+        "batch_id": "inventory-3",
+        "reason": "smaller_snapshot_needs_review",
+        "status": "pending"
+      },
+      {
+        "batch_id": "inventory-2",
+        "status": "duplicate"
+      }
+    ]
+  },
+  "task_receipts": [
+    {
+      "idempotency_key": "render-1-a",
+      "reason": "stale_fencing_token",
+      "status": "rejected"
+    },
+    {
+      "idempotency_key": "render-1-b",
+      "status": "accepted"
+    },
+    {
+      "idempotency_key": "render-1-b",
+      "status": "duplicate"
+    },
+    {
+      "idempotency_key": "render-1-b",
+      "status": "conflict"
+    },
+    {
+      "idempotency_key": "render-1-c",
+      "reason": "cancelled",
+      "status": "rejected"
+    }
+  ]
+}

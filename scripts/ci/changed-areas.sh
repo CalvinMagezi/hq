@@ -95,6 +95,8 @@ while IFS= read -r f; do
         # The Rust workspace and everything that feeds a Rust build or test.
         crates/* | third_party/* | Cargo.toml | Cargo.lock) rust=true android=true ;;
         .cargo/* | deny.toml | .config/*) rust=true ;;
+        # Shared samples, replayed by a step in the clippy job.
+        fixtures/*) rust=true ;;
         # Key shapes generated from hq-core; a Rust test catches a hand edit.
         apps/android/*/SecretShapes.gen.kt) rust=true android=true ;;
         # hq-web embeds the built app; hq-desktop tests read apps/desktop.

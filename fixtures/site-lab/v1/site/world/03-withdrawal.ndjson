@@ -1,0 +1,1 @@
+{"schema":"ekifo.ingest.v0","event_type":"assertion.retracted","source_id":"src:site-lab-fixture","record_key":"retract/r1-door-1","record_rev":1,"record_part":0,"record_order":23,"content_hash":"sha256:e9596ef2c41eac8b1a2923e672a42e9f73f62601303d7ca3b24c450f50093c7c","payload":{"structure":{"target_assertion_id":"as:r1-door-1"},"content":{"reason":"measured a different door"}}}
