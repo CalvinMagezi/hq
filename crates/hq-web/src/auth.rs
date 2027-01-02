@@ -169,7 +169,10 @@ pub(crate) fn web_path_is_guarded(path: &str) -> bool {
     let api = path == "/ws" || path.starts_with("/ws/") || path.starts_with("/api/");
     // The exchange checks a credential of its own, a one-time sign-in code; hello says only which
     // HQ answers and whether it is starting, so a signed-out browser can key its saved copy.
-    api && path != crate::device_auth::EXCHANGE_PATH && path != crate::hello::HELLO_PATH
+    // An app's notes routes take a notes key of their own and nothing else (`app_notes.rs`).
+    api && path != crate::device_auth::EXCHANGE_PATH
+        && path != crate::hello::HELLO_PATH
+        && !crate::app_notes::is_app_notes_path(path)
 }
 
 /// Compare without an early exit, so response timing doesn't leak the token.
@@ -555,10 +558,15 @@ mod tests {
             "/wsx",
             "/api/auth/exchange",
             "/api/hello",
+            "/api/app-notes",
+            "/api/app-notes/note",
+            "/api/app-notes/inbox/abc",
         ] {
             assert!(!web_path_is_guarded(p), "{p}");
         }
         for p in [
+            "/api/app-keys",
+            "/api/app-notesx",
             "/api/auth/device-code",
             "/api/auth/exchange/x",
             "/api/auth/exchangeX",

@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { AppNotesSection } from '~/components/settings/AppNotesSection'
 import { AppLockSection } from '~/components/settings/AppLockSection'
 import { TrustedSites } from '~/components/settings/TrustedSites'
 import { HelpersAsk } from '~/components/settings/HelpersAsk'
@@ -257,6 +258,10 @@ export function LockboxPage() {
 
 export function MemoryPage() {
   return <MemorySection />
+}
+
+export function AppNotesPage() {
+  return <AppNotesSection />
 }
 
 export function BackupPage() {

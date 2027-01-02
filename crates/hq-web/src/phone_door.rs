@@ -21,7 +21,7 @@ const FORWARDED_VALUE: &str = "by=hq-phone-door;proto=https";
 const API_KEY_HEADER: &str = "x-api-key";
 const BEARER: &str = "Bearer ";
 /// Where nothing on this door ever answers, with the whole subtree.
-const CLOSED: [&str; 10] = [
+const CLOSED: [&str; 11] = [
     "/mcp",
     "/oauth",
     "/.well-known",
@@ -33,6 +33,8 @@ const CLOSED: [&str; 10] = [
     "/github/connect",
     "/google",
     "/connect/return",
+    // Notes keys are for the owner's own devices, which reach HQ over their bridge.
+    crate::app_notes::BASE,
 ];
 const SOCKET_PATH: &str = "/ws";
 
