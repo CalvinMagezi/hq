@@ -26,7 +26,20 @@ Kibiina keeps one encrypted history across a small group of the owner's devices 
 
 Use `kibiina_circle`, not `host_run`. `look` (no card) says which computers have Kibiina and are in the circle. `create` starts a circle: the eight words go only to the owner's screen, never to you. `add` lets another computer in with one card; HQ carries the codes itself, and none of them reaches you. A member reads everything in the circle, so ask the owner before adding a computer somebody else uses. Kibiina itself has no published release yet, so a computer without it needs a build from source.
 
-The keeper (`kibiina hub`, on a computer that stays on) is still set up by the owner by hand. Without one, a new member gets the keys and nothing is copied to it.
+The keeper (`kibiina hub`, on a computer that stays on) is still set up by the owner by hand. Without one, a new member gets the keys and nothing is copied to it. Joining a circle starts nothing that keeps running.
+
+## Is it backed up?
+
+Being in a circle is not being backed up. `look` gives each computer in one a `copy` part. Tell the owner `copy.summary` and claim no more than it says.
+
+| Field | Values |
+|---|---|
+| `places[]` | empty: nothing is copied anywhere. `unknown`: that Kibiina cannot say, update it |
+| `places[].copying` | `up_to_date`, `behind`, `not_yet`, `unreachable`, `unknown` |
+| `places[].verified` | `yes` (read back, nothing added since), `out_of_date`, `failed`, `never` |
+| `restore_tested` | when the eight words last rebuilt the circle on that computer, `never` or `unknown` |
+
+`["kibiina", "check-copy", "--yes"]` reads each place back (a card; from a keeper it downloads what it checks). `restore-test` asks for the words, so only the owner runs it.
 
 ## What only the owner does
 
@@ -36,6 +49,7 @@ The keeper (`kibiina hub`, on a computer that stays on) is still set up by the o
 
 ```
 kibiina sync
+kibiina check-copy --yes                      can each place rebuild what this computer keeps
 kibiina db keep <name> --sqlite <file>        one copy; then kibiina sync
 kibiina db list [<name>]                      "[not sent yet]" means only one device has it
 kibiina db check <name>                       proves the newest copy can be rebuilt
@@ -70,4 +84,4 @@ The phone app has **Serve a website** (the owner types the name there; chat cann
 
 ## Say what happened
 
-Report which device now holds the newest copy and whether it was sent. A command that ran is not proof of a second copy: `db list` and `status` are.
+Report which device now holds the newest copy and whether it was sent. A command that ran is not proof of a second copy: `look`, `check-copy` and `db list` are.

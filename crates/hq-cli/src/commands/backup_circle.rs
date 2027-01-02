@@ -7,6 +7,7 @@ use std::process::Stdio;
 use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result, bail};
+use hq_tools::kibiina_circle::copies::{self, Copying, Place};
 
 /// The folder beside the pulled copies that is kept in the circle. Nothing else goes in it.
 const FOLDER: &str = "circle";
@@ -72,18 +73,55 @@ pub(crate) async fn keep(
         bail!("kibiina did not keep the copy: {}", line.trim());
     }
     run(kibiina, &["sync"]).await?;
+    // `sync` ends well when a keeper had no room, or when one of two places did not answer, so
+    // what arrived is asked for separately. A build that cannot say leaves it unknown.
+    let arrived = run(kibiina, &["status", "--json", "--probe"])
+        .await
+        .ok()
+        .and_then(|said| copies::places(&said));
     // Gives back the space of sealed pieces the shared place holds by now. A failure costs only
     // disk, and the next run tries again.
     if let Err(e) = run(kibiina, &["tidy"]).await {
         eprintln!("{e:#}");
     }
-    Ok(if current {
-        "Your circle has this copy.".to_string()
+    let which = if current {
+        "this copy"
     } else {
-        format!(
-            "Your circle has an earlier copy; a newer one goes in when it is {every_days} days newer."
-        )
-    })
+        "an earlier copy"
+    };
+    let mut said = match arrived {
+        Some(places) => {
+            if !places.iter().any(|p| p.copying() == Copying::UpToDate) {
+                bail!("the copy is not in your circle: {}", why_not(&places));
+            }
+            format!("Your circle has {which}.")
+        }
+        None => format!(
+            "Sent {which} to your circle, but this Kibiina cannot say whether it arrived. Update it."
+        ),
+    };
+    if !current {
+        said.push_str(&format!(
+            " A newer one goes in when it is {every_days} days newer."
+        ));
+    }
+    Ok(said)
+}
+
+fn why_not(places: &[Place]) -> String {
+    let why: Vec<String> = places
+        .iter()
+        .map(|p| match (p.copying(), &p.why) {
+            (Copying::Unreachable, Some(why)) => format!("{} did not answer ({why})", p.name()),
+            (Copying::Unreachable, None) => format!("{} did not answer", p.name()),
+            _ => format!("{} does not have all of it yet", p.name()),
+        })
+        .collect();
+    if why.is_empty() {
+        "it has no keeper or shared folder, so the copy is only on this computer".into()
+    } else {
+        why.join("; ")
+    }
 }
 
 /// Makes `kept` the newest copy when it is due. True when `kept` is now that copy.
@@ -218,7 +256,13 @@ mod tests {
         };
         let newest = written(dir, "backup", "sealed", 0);
 
-        script("exit 0");
+        let places = |copies: &str| {
+            format!(
+                r#"case $1 in status) echo '{{"v":1,"circle":true,"copies":[{copies}]}}';; esac"#
+            )
+        };
+        let there = r#"{"route":"folder","reach":"ok","waiting_pieces":0,"sent_ms":1}"#;
+        script(&places(there));
         let said = keep(&fake, dir, &newest, 7).await.unwrap();
         assert_eq!(said, "Your circle has this copy.");
         let asked = std::fs::read_to_string(&log).unwrap();
@@ -228,6 +272,7 @@ mod tests {
             [
                 &format!("keep {}", dir.join(FOLDER).display()),
                 "sync",
+                "status --json --probe",
                 "tidy"
             ]
         );
@@ -242,6 +287,28 @@ mod tests {
         script("case $1 in keep) echo '  left out: hq-latest.hqbak (too big)';; esac");
         let why = keep(&fake, dir, &newest, 7).await.unwrap_err().to_string();
         assert!(why.contains("too big"), "{why}");
+
+        // `sync` ended well and the copy is still only here.
+        for (copies, expected) in [
+            ("", "no keeper or shared folder"),
+            (
+                r#"{"route":"hub","reach":"ok","waiting_pieces":3,"held_back_pieces":3,"sent_ms":1}"#,
+                "does not have all of it",
+            ),
+            (
+                r#"{"route":"folder","reach":"unreachable","why":"the folder is not there"}"#,
+                "the folder is not there",
+            ),
+        ] {
+            script(&places(copies));
+            let why = keep(&fake, dir, &newest, 7).await.unwrap_err().to_string();
+            assert!(why.contains(expected), "{why}");
+        }
+
+        // An older build says nothing about it, so nothing is claimed.
+        script("case $1 in status) echo 'kibiina: unknown option --probe' >&2; exit 64;; esac");
+        let said = keep(&fake, dir, &newest, 7).await.unwrap();
+        assert!(said.contains("cannot say whether it arrived"), "{said}");
     }
 
     /// Two devices on a real circle: what one keeps, the other fetches byte for byte.
@@ -303,6 +370,22 @@ mod tests {
         let body = "sealed bytes ".repeat(10_000);
         let newest = written(dir, "backup", &body, 0);
         keep(&wrapped, dir, &newest, 7).await.unwrap();
+
+        // The shared folder goes away: the next run says so and makes nothing in its place.
+        let away = dir.join("away");
+        std::fs::rename(&shared, &away).unwrap();
+        let newer = written(dir, "newer", "newer sealed bytes", 30);
+        let why = keep(&wrapped, dir, &newer, 7)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(why.contains("not there"), "{why}");
+        assert!(!Path::new(&shared).exists());
+        std::fs::rename(&away, &shared).unwrap();
+        // Plugged in again, the same run finishes the job.
+        let said = keep(&wrapped, dir, &newer, 7).await.unwrap();
+        assert_eq!(said, "Your circle has this copy.");
+        let body = "newer sealed bytes";
 
         let got = dir.join("got");
         kibiina("two", &["sync"]);
