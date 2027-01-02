@@ -216,20 +216,27 @@ pub fn helper_driven(conn: &Connection, thread_id: &str) -> Result<bool> {
     )?)
 }
 
-/// The newest job of `home` that already holds a helper for one of these tasks, or for another
-/// step of the same goal. More work on the same thing goes back to it.
+/// The job of `home` that more work on one of these tasks goes back to: the goal's own job, else
+/// the newest one that holds a helper for the task or for another step of the same goal.
 pub fn job_for_tasks(conn: &Connection, home: &str, task_ids: &[&str]) -> Result<Option<Stream>> {
     for task in task_ids {
+        // A goal's own job first, then the job whose helpers are on the task or its goal.
         let thread: Option<String> = conn
             .query_row(
-                "SELECT w.thread_id FROM work_streams w
-                   JOIN harness_sessions s ON s.owner_thread = w.thread_id
-                  WHERE w.home_thread = ?1
-                    AND (s.mission_id = ?2 OR s.mission_id IN (
-                          SELECT other.task_id FROM goal_tasks mine
-                            JOIN goal_tasks other ON other.goal_id = mine.goal_id
-                           WHERE mine.task_id = ?2))
-                  ORDER BY w.rowid DESC LIMIT 1",
+                "SELECT thread_id FROM (
+                   SELECT w.thread_id, 0 AS rank, w.rowid AS made FROM work_streams w
+                     JOIN goals g ON g.thread_id = w.thread_id
+                     JOIN goal_tasks t ON t.goal_id = g.id
+                    WHERE w.home_thread = ?1 AND t.task_id = ?2
+                   UNION ALL
+                   SELECT w.thread_id, 1, w.rowid FROM work_streams w
+                     JOIN harness_sessions s ON s.owner_thread = w.thread_id
+                    WHERE w.home_thread = ?1
+                      AND (s.mission_id = ?2 OR s.mission_id IN (
+                            SELECT other.task_id FROM goal_tasks mine
+                              JOIN goal_tasks other ON other.goal_id = mine.goal_id
+                             WHERE mine.task_id = ?2)))
+                  ORDER BY rank, made DESC LIMIT 1",
                 params![home, task],
                 |r| r.get(0),
             )

@@ -37,6 +37,7 @@ mod request;
 mod restart;
 pub(crate) use journal::ReplyJournal;
 pub use restart::save_running_replies;
+mod goal_job;
 #[cfg(test)]
 mod screen_tests;
 #[cfg(test)]
@@ -59,6 +60,7 @@ mod topic_dispatch;
 mod topic_dispatch_tests;
 #[cfg(test)]
 mod topic_tests;
+pub(crate) use goal_job::post_goal_update;
 mod worker;
 #[cfg(test)]
 mod worker_tests;

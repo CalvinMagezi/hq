@@ -60,9 +60,14 @@ pub(crate) fn reply_in(frame: &str) -> Option<Reply> {
         return None;
     }
     let v: serde_json::Value = serde_json::from_str(frame).ok()?;
-    // A work stream's answer arriving in the main chat (`ws/stream.rs`).
+    // A work stream's answer arriving in the main chat (`ws/stream.rs`). The line that says a job
+    // started (`ws/split.rs`, `ws/worker.rs`, `ws/goal_job.rs`) is not an answer.
     if stream {
-        return v.get("reply").filter(|r| r.is_object()).map(|_| Reply {
+        let answer = |r: &&serde_json::Value| {
+            let mark = &r["meta"][hq_db::streams::META_KEY];
+            r.is_object() && mark[hq_db::streams::STARTED_KEY].as_bool() != Some(true)
+        };
+        return v.get("reply").filter(answer).map(|_| Reply {
             thread_id: v
                 .get("thread_id")
                 .and_then(|t| t.as_str())

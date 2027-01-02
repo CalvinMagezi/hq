@@ -132,7 +132,9 @@ fn move_helpers(
             (stream, None)
         }
         None => {
-            let (stream, line) = open_job(&tx, main, &title(&tx, main, &task_ids)?)?;
+            let title = title(&tx, main, &task_ids)?;
+            let said = format!("Moved to its own job, so this chat stays free: {title}");
+            let (stream, line) = open_job(&tx, main, &title, &said, &Value::Null)?;
             (stream, Some(line))
         }
     };
@@ -151,25 +153,24 @@ fn move_helpers(
     Ok(Some(Handed { stream, line }))
 }
 
-/// A new job chat and the line in the main chat that its card hangs under.
-fn open_job(
+/// A new job chat and the line in the main chat that its card hangs under, which says `said` and
+/// carries `extra` meta beside the card's mark.
+pub(super) fn open_job(
     c: &Connection,
     main: &str,
     title: &str,
+    said: &str,
+    extra: &Value,
 ) -> anyhow::Result<(Stream, hq_db::chat::StoredMessage)> {
+    let title = &clip(title);
     let thread_id = streams::create_chat(c, title)?;
-    let mut meta = Map::new();
+    let mut meta = extra.as_object().cloned().unwrap_or_else(Map::new);
     meta.insert(
         streams::META_KEY.into(),
         streams::started_mark(&thread_id, title),
     );
-    let line = hq_db::chat::add_message_with_meta(
-        c,
-        main,
-        "assistant",
-        &format!("Moved to its own job, so this chat stays free: {title}"),
-        Some(&Value::Object(meta)),
-    )?;
+    let line =
+        hq_db::chat::add_message_with_meta(c, main, "assistant", said, Some(&Value::Object(meta)))?;
     streams::add(
         c,
         &thread_id,
