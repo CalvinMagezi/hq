@@ -865,6 +865,11 @@ impl Bridge {
         })
     }
 
+    /// The addresses this bridge's endpoint is listening on.
+    pub fn bound_sockets(&self) -> Vec<SocketAddr> {
+        self.endpoint.bound_sockets()
+    }
+
     pub fn id(&self) -> EndpointId {
         self.endpoint.id()
     }

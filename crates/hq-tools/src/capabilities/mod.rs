@@ -20,8 +20,11 @@ pub mod follow_ups;
 pub mod next_step;
 pub mod now;
 pub mod offers;
+pub mod operation;
+mod usage;
 
-use std::collections::HashSet;
+pub use usage::{Recorded, Use, used_tools};
+
 use std::sync::LazyLock;
 
 use hq_core::config::HqConfig;
@@ -52,6 +55,11 @@ pub struct Capability {
     pub says: String,
     pub example: String,
     pub tools: Vec<String>,
+    /// Which successful calls count as the person having used this: `tool`, or `tool=tag` for a
+    /// tool whose name covers several things (see [`operation`]). Empty means any call of `tools`.
+    /// Readiness reads `tools` only.
+    #[serde(default)]
+    pub used_by: Vec<String>,
     #[serde(default)]
     pub needs: Vec<Need>,
     /// Worth mentioning to the model as something to offer. Off for what any chat assistant does
@@ -62,6 +70,17 @@ pub struct Capability {
 
 fn offered_by_default() -> bool {
     true
+}
+
+impl Capability {
+    /// The entries whose calls count as use.
+    pub fn counted(&self) -> &[String] {
+        if self.used_by.is_empty() {
+            &self.tools
+        } else {
+            &self.used_by
+        }
+    }
 }
 
 fn parse_catalog(yaml: &str) -> Result<Vec<Capability>, serde_yaml::Error> {
@@ -163,10 +182,13 @@ pub struct Offer {
     pub example: String,
     #[serde(flatten)]
     pub readiness: Readiness,
-    /// The person's own sessions have used one of its tools at least once.
+    /// The person's own sessions have done this at least once.
     pub used: bool,
+    /// Only records from before HQ noted what a call did touch it, so nobody knows.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub use_unknown: bool,
     #[serde(skip)]
-    pub tools: Vec<String>,
+    pub counted: Vec<String>,
     #[serde(skip)]
     pub offer: bool,
 }
@@ -178,46 +200,40 @@ impl Offer {
 }
 
 /// Every entry of `catalog`, resolved. `has_tool` says whether a tool is registered for this
-/// install; `used_tools` holds the tools the owner's own sessions have called successfully.
+/// install; `recorded` is what the owner's own sessions have done ([`used_tools`]).
 pub fn resolve(
     catalog: &[Capability],
     install: &Install,
     has_tool: &dyn Fn(&str) -> bool,
-    used_tools: &HashSet<String>,
+    recorded: &[Recorded],
 ) -> Vec<Offer> {
     catalog
         .iter()
-        .map(|cap| Offer {
-            id: cap.id.clone(),
-            group: cap.group.clone(),
-            says: cap.says.clone(),
-            example: cap.example.clone(),
-            readiness: readiness(cap, install, has_tool),
-            used: cap.tools.iter().any(|t| used_tools.contains(t)),
-            tools: cap.tools.clone(),
-            offer: cap.offer,
+        .map(|cap| {
+            let usage = usage::of(cap.counted(), recorded);
+            Offer {
+                id: cap.id.clone(),
+                group: cap.group.clone(),
+                says: cap.says.clone(),
+                example: cap.example.clone(),
+                readiness: readiness(cap, install, has_tool),
+                used: usage == Use::Used,
+                use_unknown: usage == Use::Unknown,
+                counted: cap.counted().to_vec(),
+                offer: cap.offer,
+            }
         })
         .collect()
 }
 
-/// The catalog's tools that the owner's own sessions have ever called successfully.
-pub fn used_tools(db: &hq_db::Database) -> HashSet<String> {
-    let tools: Vec<&str> = catalog()
-        .iter()
-        .flat_map(|c| c.tools.iter().map(String::as_str))
-        .collect();
-    db.with_conn(|c| hq_db::adoption::owner_has_used(c, &tools))
-        .map(|v| v.into_iter().collect())
-        .unwrap_or_default()
-}
-
-/// What to put on an empty chat: ready capabilities the person has not tried first, then the
-/// ones they use, each group in catalog order.
+/// What to put on an empty chat: ready capabilities the person has not tried first, then those
+/// nobody can tell about, then the ones they use, each group in catalog order.
 pub fn suggestions(offers: &[Offer], n: usize) -> Vec<&Offer> {
     let ready = offers.iter().filter(|o| o.is_ready());
     ready
         .clone()
-        .filter(|o| !o.used)
+        .filter(|o| !o.used && !o.use_unknown)
+        .chain(ready.clone().filter(|o| o.use_unknown))
         .chain(ready.filter(|o| o.used))
         .take(n)
         .collect()
@@ -258,6 +274,8 @@ pub fn prompt_block(
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
+
     use super::*;
 
     /// A pill shows `says` as its label and `example` as the text it puts in the composer. Both
@@ -317,6 +335,26 @@ mod tests {
     }
 
     #[test]
+    fn every_counted_entry_names_a_tag_its_tool_can_give() {
+        for c in catalog() {
+            for entry in c.counted() {
+                match entry.split_once('=') {
+                    Some((tool, tag)) => assert!(
+                        operation::can_give(tool, tag),
+                        "{}: {entry} is never recorded",
+                        c.id
+                    ),
+                    None => assert!(
+                        !operation::TAGGED_TOOLS.contains(&entry.as_str()),
+                        "{}: say which use of {entry} counts",
+                        c.id
+                    ),
+                }
+            }
+        }
+    }
+
+    #[test]
     fn readiness_follows_tools_and_needs() {
         let cap = |needs: Vec<Need>| Capability {
             id: "x".into(),
@@ -324,6 +362,7 @@ mod tests {
             says: "Do x".into(),
             example: "x".into(),
             tools: vec!["t".into()],
+            used_by: Vec::new(),
             needs,
             offer: true,
         };
@@ -357,7 +396,7 @@ mod tests {
 
     #[test]
     fn suggestions_put_untried_things_first_and_skip_what_does_not_work() {
-        let used: HashSet<String> = ["vault_write_note".to_string()].into();
+        let used = [("vault_write_note".to_string(), None)];
         let install = Install {
             ocr: false,
             ..everything()
@@ -393,7 +432,7 @@ mod tests {
 
     #[test]
     fn an_offer_serializes_flat_for_the_apps() {
-        let offers = resolve(catalog(), &Install::default(), &all_tools, &HashSet::new());
+        let offers = resolve(catalog(), &Install::default(), &all_tools, &[]);
         let v = serde_json::to_value(&offers[0]).unwrap();
         assert_eq!(v["state"], "one_step");
         assert_eq!(v["step"], MODEL_STEP);

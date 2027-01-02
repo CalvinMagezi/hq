@@ -1,0 +1,1 @@
+**A note HQ says it saved is on the disk.** A note made from the web app or the phone is written through to storage before HQ answers, so a power cut does not lose it. On a full disk the failed save no longer leaves an empty note behind.

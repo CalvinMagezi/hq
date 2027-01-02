@@ -15,6 +15,7 @@
 //! HQ's chat or on the card an outside agent's call raises. A member of a circle reads everything
 //! in it, so the card says so.
 
+pub mod copies;
 #[cfg(test)]
 mod tests;
 pub mod words;
@@ -146,6 +147,11 @@ pub struct Member {
     pub road: String,
     #[serde(default)]
     pub devices: Vec<Device>,
+    /// `None` from a Kibiina that cannot say.
+    #[serde(default)]
+    pub copies: Option<Vec<copies::Place>>,
+    #[serde(default)]
+    pub restore_tested_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -313,7 +319,16 @@ fn read_status(stdout: &str) -> Option<State> {
 
 /// What one computer says about itself now.
 pub fn state_of(link: &dyn Link) -> State {
-    let out = match link.run(&argv(&["status", "--json"]), QUICK, true) {
+    let ask = |words: &[&str]| link.run(&argv(words), QUICK, true);
+    let mut asked = ask(&["status", "--json", "--probe"]);
+    // A build from before `--probe` still says whether it is in a circle.
+    if asked
+        .as_ref()
+        .is_ok_and(|o| o.exit_code != Some(0) && o.stderr.contains("unknown option --probe"))
+    {
+        asked = ask(&["status", "--json"]);
+    }
+    let out = match asked {
         Ok(out) => out,
         Err(AgentHostError::Api { code, .. }) if code == "program_missing" => {
             return State::NotInstalled;
@@ -357,6 +372,13 @@ fn state_json(host: &str, state: &State) -> Value {
                 "circle_id": short(&m.circle_id),
                 "role": m.role,
                 "syncs_through": m.road,
+                "copy": copies::report(
+                    host,
+                    &m.road,
+                    m.copies.as_deref(),
+                    m.restore_tested_ms,
+                    now_ms(),
+                ),
                 "devices": m.devices.iter().filter(|d| !d.removed)
                     .map(|d| json!({ "name": d.name, "role": d.role }))
                     .collect::<Vec<_>>(),
@@ -368,6 +390,12 @@ fn state_json(host: &str, state: &State) -> Value {
         out.extend(more.clone());
     }
     out
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
 /// Looks at each computer, keeps what it found, and says what can be done next.
@@ -453,8 +481,15 @@ fn role_words(role: &str) -> &'static str {
     }
 }
 
-fn road_words(host: &str, road: &str) -> String {
-    match road {
+fn road_words(host: &str, circle: &Member) -> String {
+    let places = circle.copies.as_deref().unwrap_or_default();
+    let silent = places
+        .iter()
+        .any(|p| p.route == "hub" && p.copying() == copies::Copying::Unreachable);
+    match circle.road.as_str() {
+        "hub" if silent => format!(
+            "This circle copies itself through its keeper, which did not answer when HQ looked. {host} gets the keys now and nothing is copied to it until the keeper answers."
+        ),
         "hub" => format!("{host} then copies the circle through its keeper."),
         "folder" => format!(
             "This circle copies itself through a shared folder. {host} gets the keys now and copies nothing until it is given that folder."
@@ -505,7 +540,7 @@ pub(crate) fn card_text_from(args: &Value, facts: &Facts) -> Result<Option<Strin
         circle.circle_name,
         short(&circle.circle_id),
         role_words(&role),
-        road_words(&host, &circle.road),
+        road_words(&host, &circle),
     )))
 }
 
@@ -634,7 +669,7 @@ pub fn add(new: &dyn Link, admin: &dyn Link, args: &Value, facts: &Facts) -> Res
         (Some(why), _) => {
             format!("The first copy did not finish ({why}); `kibiina sync` there finishes it.")
         }
-        (None, road) => road_words(&host, road),
+        (None, _) => road_words(&host, &circle),
     };
     Ok(json!({
         "added": host,
@@ -664,7 +699,7 @@ impl HqTool for KibiinaCircleTool {
         TOOL
     }
     fn description(&self) -> &str {
-        "The owner's Kibiina circle (encrypted data kept on their own devices). `look` (no approval) says which computers have Kibiina and are in the circle. `create` starts a circle on a computer; its recovery words go only to the owner's screen. `add` lets another computer in. The owner approves create and add on a card."
+        "The owner's Kibiina circle (encrypted data kept on their own devices). `look` (no approval) says which computers have Kibiina, are in the circle, and what is known about their copies: say a copy is safe only when `copy.summary` says it was read back. `create` starts a circle on a computer; its recovery words go only to the owner's screen. `add` lets another computer in. The owner approves create and add on a card."
     }
     fn parameters(&self) -> Value {
         json!({

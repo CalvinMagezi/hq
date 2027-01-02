@@ -444,7 +444,9 @@ impl GovernedTool {
     /// tool itself does not cancel.
     async fn execute_with_timeout(&self, id: &str, args: Value) -> Result<ToolResult> {
         let Some(ms) = self.inner.timeout_ms() else {
-            return self.inner.execute(id, args).await;
+            let result = self.inner.execute(id, args).await;
+            crate::session::second_route::set_undone(false);
+            return result;
         };
         let tool_name = self.inner.name();
         match tokio::time::timeout(
@@ -453,7 +455,10 @@ impl GovernedTool {
         )
         .await
         {
-            Ok(result) => result,
+            Ok(result) => {
+                crate::session::second_route::set_undone(false);
+                result
+            }
             Err(_elapsed) => {
                 warn!(tool = tool_name, timeout_ms = ms, "tool call timed out");
                 Ok(text_result(format!(
@@ -1367,6 +1372,8 @@ impl AgentTool for GovernedTool {
     }
 
     async fn execute(&self, id: &str, args: Value) -> Result<ToolResult> {
+        // Until the tool itself answers, this call has done nothing (`second_route::observing`).
+        crate::session::second_route::set_undone(true);
         let tool_name = self.inner.name();
         let repeat_advisory = self.repeat_call_tracker.record_call(tool_name, &args);
         let args = without_default_drive(tool_name, args, &self.taint);

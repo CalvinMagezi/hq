@@ -36,6 +36,11 @@ pub fn names(vault: &Path) -> Vec<String> {
     out
 }
 
+/// The `suite_kind` the built-in template `name` makes.
+pub fn kind(name: &str) -> Option<&'static str> {
+    find(name).map(|t| t.kind)
+}
+
 /// A template: the `suite_kind` it makes and the text after the title heading.
 struct Template {
     kind: &'static str,

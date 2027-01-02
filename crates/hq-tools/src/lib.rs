@@ -165,5 +165,5 @@ pub mod work_pass;
 pub mod work_sweep;
 pub mod write_policy;
 
-pub use external_runner::run_external_cli_harness_strict;
+pub use external_runner::{output_of_group, run_external_cli_harness_strict};
 pub use hq_tool_api::registry::{HqTool, ToolRegistry, ToolSummary};

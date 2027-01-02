@@ -514,7 +514,7 @@ pub fn refresh(
 pub fn can_do_lines(config: &hq_core::config::HqConfig) -> Vec<String> {
     use crate::capabilities::{Install, Readiness, catalog, resolve};
     let install = Install::detect(config);
-    resolve(catalog(), &install, &|_| true, &Default::default())
+    resolve(catalog(), &install, &|_| true, &[])
         .into_iter()
         .filter(|o| o.readiness == Readiness::Ready)
         .map(|o| o.says)

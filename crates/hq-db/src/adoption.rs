@@ -7,7 +7,7 @@
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use rusqlite::{Connection, OptionalExtension, params};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 
 /// The agent name of the owner's own chat sessions (web, phone app, chat apps). Sub-agents,
 /// guests and outside MCP clients record other names.
@@ -16,48 +16,63 @@ pub const DAY_SECS: i64 = 24 * 3600;
 pub const WEEK_SECS: i64 = 7 * DAY_SECS;
 /// Most chat messages read for one report.
 pub const MAX_MESSAGES: i64 = 20_000;
+/// The `operation` of a call that did not do its work: it counts as no use at all.
+pub const NO_OUTCOME: &str = "none";
 
-/// How one tool was used by the owner's sessions in a window.
+/// How one tool was used, in one way, by the owner's sessions in a window.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToolUse {
+    pub tool: String,
+    /// The tags of what the calls did; `None` where the row says nothing about it.
+    pub operation: Option<String>,
     pub calls: u64,
     pub first_at: i64,
 }
 
-/// Successful calls made by the owner's own sessions in `[from, until)`, per tool.
-pub fn owner_tool_use(
-    conn: &Connection,
-    from: i64,
-    until: i64,
-) -> Result<HashMap<String, ToolUse>> {
+/// Successful calls made by the owner's own sessions in `[from, until)`, per tool and operation.
+/// Calls that did not do their work ([`NO_OUTCOME`]) are left out.
+pub fn owner_tool_use(conn: &Connection, from: i64, until: i64) -> Result<Vec<ToolUse>> {
     let mut stmt = conn.prepare(
-        "SELECT tool_name, COUNT(*), MIN(timestamp) FROM tool_usage
+        "SELECT tool_name, operation, COUNT(*), MIN(timestamp) FROM tool_usage
           WHERE agent_name = ?1 AND success = 1 AND timestamp >= ?2 AND timestamp < ?3
-          GROUP BY tool_name",
+            AND operation IS NOT ?4
+          GROUP BY tool_name, operation",
     )?;
-    let rows = stmt.query_map(params![OWNER_AGENT, from, until], |r| {
-        Ok((
-            r.get::<_, String>(0)?,
-            ToolUse {
-                calls: r.get::<_, i64>(1)?.max(0) as u64,
-                first_at: r.get(2)?,
-            },
-        ))
+    let rows = stmt.query_map(params![OWNER_AGENT, from, until, NO_OUTCOME], |r| {
+        Ok(ToolUse {
+            tool: r.get(0)?,
+            operation: r.get(1)?,
+            calls: r.get::<_, i64>(2)?.max(0) as u64,
+            first_at: r.get(3)?,
+        })
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-/// Which of `tools` the owner's own sessions have ever called successfully. One indexed lookup
-/// per tool that stops at the first row, so it is cheap enough to run for every session.
-pub fn owner_has_used(conn: &Connection, tools: &[&str]) -> Result<Vec<String>> {
-    let mut stmt = conn.prepare(
+/// The ways the owner's own sessions have ever used each of `tools`, as `(tool, operation)`.
+/// A tool marked `tagged` answers with every distinct operation it has; for the others one indexed
+/// lookup that stops at the first row is enough, so this is cheap enough to run for every session.
+pub fn owner_has_used(
+    conn: &Connection,
+    tools: &[(&str, bool)],
+) -> Result<Vec<(String, Option<String>)>> {
+    let mut any = conn.prepare(
         "SELECT 1 FROM tool_usage
-          WHERE tool_name = ?1 AND agent_name = ?2 AND success = 1 LIMIT 1",
+          WHERE tool_name = ?1 AND agent_name = ?2 AND success = 1 AND operation IS NOT ?3 LIMIT 1",
+    )?;
+    let mut each = conn.prepare(
+        "SELECT DISTINCT operation FROM tool_usage
+          WHERE tool_name = ?1 AND agent_name = ?2 AND success = 1 AND operation IS NOT ?3",
     )?;
     let mut used = Vec::new();
-    for tool in tools {
-        if stmt.exists(params![tool, OWNER_AGENT])? {
-            used.push((*tool).to_string());
+    for (tool, tagged) in tools {
+        let key = params![tool, OWNER_AGENT, NO_OUTCOME];
+        if *tagged {
+            for operation in each.query_map(key, |r| r.get::<_, Option<String>>(0))? {
+                used.push(((*tool).to_string(), operation?));
+            }
+        } else if any.exists(key)? {
+            used.push(((*tool).to_string(), None));
         }
     }
     Ok(used)
@@ -221,24 +236,74 @@ mod tests {
             call(c, "task_list", OWNER_AGENT, NOW - WEEK_SECS - 1, true);
             call(c, "task_get", OWNER_AGENT, NOW, true);
             let used = owner_tool_use(c, NOW - WEEK_SECS, NOW)?;
-            assert_eq!(used.len(), 1);
             assert_eq!(
-                owner_has_used(
-                    c,
-                    &["vault_search", "vault_import", "task_create", "task_get"]
-                )?,
-                vec!["vault_search", "task_get"]
-            );
-            assert_eq!(
-                used["vault_search"],
-                ToolUse {
+                used,
+                vec![ToolUse {
+                    tool: "vault_search".into(),
+                    operation: None,
                     calls: 2,
                     first_at: NOW - 10
-                }
+                }]
             );
+            let wanted = ["vault_search", "vault_import", "task_create", "task_get"];
+            let ever = owner_has_used(c, &wanted.map(|t| (t, false)))?;
+            let names: Vec<&str> = ever.iter().map(|(t, _)| t.as_str()).collect();
+            assert_eq!(names, vec!["vault_search", "task_get"]);
             Ok(())
         })
         .unwrap();
+    }
+
+    #[test]
+    fn a_call_that_did_not_do_its_work_is_no_use_and_operations_stay_apart() {
+        let db = Database::open_memory().unwrap();
+        db.with_conn(|c| {
+            for (tool, op) in [
+                ("office_create", Some("sheet")),
+                ("office_create", Some(NO_OUTCOME)),
+                ("office_create", None),
+                ("host_run", Some(NO_OUTCOME)),
+            ] {
+                c.execute(
+                    "INSERT INTO tool_usage (tool_name, agent_name, session_id, timestamp, success, operation)
+                     VALUES (?1, ?2, 's', ?3, 1, ?4)",
+                    params![tool, OWNER_AGENT, NOW - 5, op],
+                )?;
+            }
+            let mut ops: Vec<_> = owner_tool_use(c, 0, NOW)?
+                .into_iter()
+                .map(|u| (u.tool, u.operation))
+                .collect();
+            ops.sort();
+            let sheet = ("office_create".to_string(), Some("sheet".to_string()));
+            let unknown = ("office_create".to_string(), None);
+            assert_eq!(ops, vec![unknown.clone(), sheet.clone()]);
+            let mut ever = owner_has_used(c, &[("office_create", true), ("host_run", false)])?;
+            ever.sort();
+            assert_eq!(ever, vec![unknown, sheet]);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn a_database_from_before_the_column_upgrades_and_keeps_its_rows_unknown() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch(include_str!("../sql/015_tool_usage.sql"))
+            .unwrap();
+        c.execute_batch(include_str!("../sql/255_tool_usage_audit.sql"))
+            .unwrap();
+        c.execute(
+            "INSERT INTO tool_usage (tool_name, agent_name, session_id, timestamp, success)
+             VALUES ('office_export', ?1, 's', ?2, 1)",
+            params![OWNER_AGENT, NOW - 5],
+        )
+        .unwrap();
+        c.execute_batch(include_str!("../sql/305_tool_usage_operation.sql"))
+            .unwrap();
+        let used = owner_tool_use(&c, 0, NOW).unwrap();
+        assert_eq!(used.len(), 1);
+        assert_eq!(used[0].operation, None);
     }
 
     #[test]

@@ -1,0 +1,1 @@
+**A paired device finds HQ again after a restart with no internet.** HQ's bridge took a new network port at every start, so with no relay, or no internet, a paired device could not reach it until the two were paired again. It now keeps its port.

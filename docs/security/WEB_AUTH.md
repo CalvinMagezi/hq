@@ -486,9 +486,13 @@ vault images through blob URLs, which this does not affect.
 
 ## Showing another device's HQ
 
-`PUT /api/follow-upstream {port, token}` makes this server answer the app on this device with the HQ
+`PUT /api/follow-upstream {port, token}` lets this server answer the app on this device with the HQ
 behind a loopback port (the one the bridge opens to a paired device); `DELETE` ends it. Nothing is
 set by default, and the port and token are held in memory only.
+
+- Only a request that asks for it is passed on: the header `x-hq-shown: 1`, or `shown=1` in a
+  socket's address. Anything else stays here, so this device's own background work cannot reach the
+  other HQ by omission.
 
 - Only a request signed in with this server's own web token, that no proxy forwarded, can set it,
   and only such a request is passed on, or a socket opened with a ticket such a request asked for.

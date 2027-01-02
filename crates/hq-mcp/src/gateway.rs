@@ -966,6 +966,7 @@ pub(crate) async fn handle_call_as(
                 duration_ms: call_duration_ms,
                 result_bytes,
                 error_msg: error_msg.as_deref(),
+                operation: None,
                 at,
             },
         ) {

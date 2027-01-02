@@ -189,9 +189,15 @@ pub type PostTurnCallback = Arc<dyn Fn(PostTurn) + Send + Sync>;
 #[async_trait::async_trait]
 pub trait TurnRecall: Send + Sync {
     /// The note to show the model for `message`. `prior_message` is the owner's previous message,
-    /// for a short follow-up that cannot stand alone. The text is reference material about the
-    /// owner, never an instruction.
-    async fn recall(&self, message: &str, prior_message: Option<&str>) -> Option<String>;
+    /// for a short follow-up that cannot stand alone. `in_view` is the turn notes the model can
+    /// still read, so nothing they already say is said again. The text is reference material
+    /// about the owner, never an instruction.
+    async fn recall(
+        &self,
+        message: &str,
+        prior_message: Option<&str>,
+        in_view: &[&str],
+    ) -> Option<String>;
 
     /// The memory numbers shown by the last call to [`recall`](Self::recall), for the surface to
     /// say "remembered N notes". Empty when nothing was shown.
@@ -306,6 +312,9 @@ pub struct AgentSession {
     pub(super) last_hinted: Vec<String>,
     /// The hinted tool whose schema went with the hint, until it is used.
     pub(super) ready_hint: std::sync::Mutex<Option<String>>,
+    /// Files made while the current message is worked on, so finishing one is not counted as
+    /// editing a document (`hq_tools::capabilities::operation`).
+    pub(super) turn_work: hq_tools::capabilities::operation::TurnWork,
     pub last_resolved_model: Option<String>,
     /// The backend that answered the current turn's last model call, which may be a fallback.
     /// Attested to tools (`hq_advise` asks a different model family than this one).
@@ -417,6 +426,7 @@ impl AgentSession {
             show_ask: None,
             last_hinted: Vec::new(),
             ready_hint: Default::default(),
+            turn_work: Default::default(),
             last_resolved_model: None,
             turn_backend: String::new(),
             session_id: uuid::Uuid::new_v4().to_string(),
@@ -684,6 +694,18 @@ impl AgentSession {
             .map(|m| m.content.clone())
     }
 
+    /// The turn notes still in the conversation. One that compaction dropped is not among them.
+    pub(super) fn notes_in_view(&self) -> Vec<&str> {
+        self.messages
+            .iter()
+            .filter(|m| {
+                m.role == hq_core::types::MessageRole::User
+                    && m.content.starts_with(hq_core::types::TURN_CONTEXT_HEADER)
+            })
+            .map(|m| m.content.as_str())
+            .collect()
+    }
+
     /// The context the next prompt will carry, if any.
     pub fn turn_context(&self) -> Option<&str> {
         self.turn_context.as_deref()
@@ -938,6 +960,15 @@ fn spell_duration(d: Duration) -> String {
         _ => (secs / 3600, "hour"),
     };
     format!("{n} {unit}{}", if n == 1 { "" } else { "s" })
+}
+
+/// A reply that is stopped by dropping its task takes the summary being written ahead with it.
+impl Drop for AgentSession {
+    fn drop(&mut self) {
+        if let Some(handle) = self.preemptive_handle.take() {
+            handle.abort();
+        }
+    }
 }
 
 #[cfg(test)]

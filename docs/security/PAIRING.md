@@ -58,7 +58,9 @@ On Android the phone app runs `hq bridge run` as a child process of the hub serv
 is the long-term endpoint plus one throwaway endpoint while a ticket is open, and it exists only
 after the owner turned "Paired devices" on.
 
-Both bind the addresses the caller gives (the CLI defaults to every address, any port). The
+Both bind the addresses the caller gives (the CLI defaults to every address, on a port it keeps
+beside the key so a paired device finds it after a restart; the port is not a secret and grants
+nothing). The
 throwaway endpoint always uses port 0 so it never collides with the long-term one. With a relay
 configured, each endpoint also keeps an outbound connection to the relay.
 

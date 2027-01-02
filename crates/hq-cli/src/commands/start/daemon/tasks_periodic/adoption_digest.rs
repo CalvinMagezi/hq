@@ -91,6 +91,12 @@ pub fn digest_item(r: &AdoptionReport, week: &str) -> Option<ValueItem> {
     if !r.never_used.is_empty() {
         body.push_str(&format!("Never tried: {}.\n", named(&r.never_used)));
     }
+    if !r.unknown_use.is_empty() {
+        body.push_str(&format!(
+            "Cannot tell, from before HQ noted what each call did: {}.\n",
+            named(&r.unknown_use)
+        ));
+    }
     body.push_str(&format!(
         "Days with a conversation: {} of the last 7, {} of the last 28 ({} messages this week).\n",
         r.active_days_7, r.active_days_28, r.messages_this_week
@@ -215,6 +221,8 @@ mod tests {
                 declined: 2,
                 muted: true,
             }],
+            unknown_use: vec!["Make a spreadsheet".into()],
+            first_month_partial: false,
         }
     }
 
@@ -241,6 +249,11 @@ mod tests {
         );
         assert!(item.body.contains("a; b; c; d; and 1 more (last week: 2)"));
         assert!(item.body.contains("Never tried: read the text in a photo."));
+        assert!(
+            item.body.contains(
+                "Cannot tell, from before HQ noted what each call did: make a spreadsheet."
+            )
+        );
         assert!(item.body.contains("5 of the last 7, 19 of the last 28"));
         assert!(item.body.contains("1 this week, 4 last week"));
         assert!(item.body.contains("5 minutes after the first message"));
