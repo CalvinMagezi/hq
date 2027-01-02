@@ -12,7 +12,7 @@ pub use hq_core::tokens::count_tokens_char_weighted as estimate_token_count;
 const SUMMARY_PREFIX: &str = "[CONTEXT SUMMARY";
 
 /// How many of the newest messages a compaction keeps as they are.
-const KEEP_RECENT: usize = 10;
+pub(super) const KEEP_RECENT: usize = 10;
 /// Tool rounds a run makes before a summary is written ahead of need.
 const PREEMPT_AFTER_STEPS: u32 = 3;
 
@@ -34,7 +34,7 @@ fn is_summary(m: &ChatMessage) -> bool {
 
 /// Where the messages after the leading summaries begin. Earlier summaries are never rewritten:
 /// each compaction summarizes only what came after them, so detail is summarized once.
-fn summaries_end(messages: &[ChatMessage]) -> usize {
+pub(super) fn summaries_end(messages: &[ChatMessage]) -> usize {
     messages.iter().take_while(|m| is_summary(m)).count()
 }
 
@@ -174,7 +174,7 @@ fn build_summary_request(model: &str, messages: &[ChatMessage]) -> ChatRequest {
     }
 }
 
-fn summary_message(content: String) -> ChatMessage {
+pub(super) fn summary_message(content: String) -> ChatMessage {
     ChatMessage {
         image_parts: Vec::new(),
         role: MessageRole::User,
@@ -210,15 +210,19 @@ impl AgentSession {
 
     /// Keeps the full text of messages about to leave live history, when this session knows its
     /// vault, and returns the note that points at it.
-    fn spill_note(&self, messages: &[ChatMessage]) -> String {
+    /// The second value is the ref itself, when the text was kept.
+    fn spill_note(&self, messages: &[ChatMessage]) -> (String, Option<String>) {
         let Some(vault) = &self.vault_path else {
-            return String::new();
+            return Default::default();
         };
         match self.spill(vault, "compacted", &render_for_summary(messages)) {
-            Ok(r) => format!(" Full text kept as {r}; tool_output_read(\"{r}\") returns it."),
+            Ok(r) => (
+                format!(" Full text kept as {r}; tool_output_read(\"{r}\") returns it."),
+                Some(r),
+            ),
             Err(e) => {
                 debug!(error = %e, "compact: could not spill the compacted messages");
-                String::new()
+                Default::default()
             }
         }
     }
@@ -230,7 +234,11 @@ impl AgentSession {
     /// its results. The compacted messages' full text is kept on disk (`hq_tools::spill`). If the
     /// summary call fails, small batches go back as they were; larger ones become a note that
     /// names where their full text is.
+    ///
+    /// In a chat, summaries an earlier turn wrote of the same messages are put back first, and
+    /// only what they do not cover is summarized (`compaction_memo`).
     pub async fn compact(&mut self) {
+        self.reuse_compactions();
         let start = summaries_end(&self.messages);
         let Some(mut cut) = compact_cut(&self.messages, start, KEEP_RECENT) else {
             return;
@@ -259,7 +267,8 @@ impl AgentSession {
             handle.abort();
         }
         let own_words = own_words(&older);
-        let kept = self.spill_note(&older);
+        let (kept, spill) = self.spill_note(&older);
+        let count = older.len();
 
         if let Some(summary) = precomputed {
             self.insert_message(
@@ -270,6 +279,7 @@ impl AgentSession {
                     summary.text,
                 )),
             );
+            self.keep_compaction(start, count, spill);
             self.finish_compaction(old_len, "compacted via preemptive summary (instant)");
             return;
         }
@@ -312,6 +322,7 @@ impl AgentSession {
                     joined
                 )),
             );
+            self.keep_compaction(start, count, spill);
             self.finish_compaction(old_len, "compacted via deterministic pruning (no LLM call)");
             return;
         }
@@ -330,6 +341,7 @@ impl AgentSession {
                         older.len(),
                     )),
                 );
+                self.keep_compaction(start, count, spill);
                 self.finish_compaction(old_len, "compacted via LLM summarization");
             }
             Err(e) if pruned_total <= RESTORE_ON_FAILURE_TOKENS => {
@@ -356,6 +368,8 @@ impl AgentSession {
                         older.len(),
                     )),
                 );
+                // A cut copy is not worth keeping: the next turn asks for the summary again.
+                self.forget_compaction_place();
                 self.finish_compaction(old_len, "compaction summary failed; kept a cut copy");
                 warn!(error = %e, "compaction summary failed, kept a cut copy and the spilled full text");
             }
@@ -382,7 +396,10 @@ impl AgentSession {
                 estimated_tokens = estimated,
                 threshold, "compacting context"
             );
-            self.compact().await;
+            // What an earlier turn summarized may be room enough.
+            if !self.reuse_compactions() || self.estimate_tokens() > threshold {
+                self.compact().await;
+            }
             true
         } else {
             false

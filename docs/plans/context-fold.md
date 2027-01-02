@@ -228,6 +228,9 @@ The in-session compactor gets the same treatment, smaller:
 - Never drop on failure: fall back to cutting tool results, and keep the messages.
 - Spill large tool outputs to `_data/spill/<session>/<call>.txt` with a `tool_output_read(ref)`
   tool, which is what the doc comment at `context.rs:301` already promises.
+- A chat rebuilds its history each turn, so what a compaction wrote of the saved messages is kept
+  in memory (`session/compaction_memo.rs`) and put back while they are unchanged. It is not written
+  to disk and is not a second history.
 
 ## Measuring it
 
