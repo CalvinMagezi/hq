@@ -1,0 +1,20 @@
+{
+  "depends_on": [
+    "schemas/model-binding.v1.schema.json",
+    "site/world/01-first-visit.ndjson"
+  ],
+  "files": [
+    {
+      "digest": "sha256:0d246d0ee44d40183645b65ea9fddef5ae543a45c72f10be9c5e07c059bf3e6f",
+      "path": "site/model-binding.json",
+      "size": 465
+    }
+  ],
+  "manifest": "model-bindings",
+  "producer": "fixtures/site-lab/v1",
+  "schema": "site.manifest.v1",
+  "schema_version": "site.model_binding.v1",
+  "scope": {
+    "site_id": "lab-01"
+  }
+}

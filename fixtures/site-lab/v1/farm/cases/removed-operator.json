@@ -1,0 +1,66 @@
+{
+  "case": "removed-operator",
+  "description": "A new entry from a removed operator is held, not counted.",
+  "register": {
+    "site_id": "lab-01",
+    "register_id": "register-demo",
+    "report_timezone": "Africa/Kampala",
+    "one_total_per_session": true,
+    "max_clock_skew_seconds": 300,
+    "writer_epoch": 1,
+    "removed_operators": [
+      "op-gone"
+    ],
+    "expected_sessions": [
+      {
+        "day": "2030-03-01",
+        "session_id": "s-0301-am"
+      }
+    ]
+  },
+  "as_of": "2030-03-10T00:00:00+00:00",
+  "by_hand": {
+    "2030-03-01": {
+      "complete": false,
+      "confirmed_total_ml": null
+    }
+  },
+  "deliveries": [
+    {
+      "received_at": "2030-03-01T06:19:00+03:00",
+      "record": {
+        "schema": "site.milk.v1",
+        "site_id": "lab-01",
+        "register_id": "register-demo",
+        "event_id": "ev-0101",
+        "source_device": "node-a",
+        "source_seq": 1,
+        "observed_at": "2030-03-01T06:10:00+03:00",
+        "recorded_at": "2030-03-01T06:18:00+03:00",
+        "session_id": "s-0301-am",
+        "quantity_ml": 12500,
+        "operator_ref": "op-gone",
+        "corrects": null,
+        "evidence_refs": []
+      }
+    },
+    {
+      "received_at": "2030-03-01T06:50:00+03:00",
+      "record": {
+        "schema": "site.milk.v1",
+        "site_id": "lab-01",
+        "register_id": "register-demo",
+        "event_id": "ev-0101",
+        "source_device": "node-a",
+        "source_seq": 1,
+        "observed_at": "2030-03-01T06:10:00+03:00",
+        "recorded_at": "2030-03-01T06:18:00+03:00",
+        "session_id": "s-0301-am",
+        "quantity_ml": 12500,
+        "operator_ref": "op-gone",
+        "corrects": null,
+        "evidence_refs": []
+      }
+    }
+  ]
+}

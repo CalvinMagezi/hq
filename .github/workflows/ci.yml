@@ -117,6 +117,10 @@ jobs:
       - name: SQL format audit
         run: python3 -I scripts/ci/sql-format-audit.py
 
+      # The shared samples other repositories pin: expected outputs and digests must still replay.
+      - name: Shared fixtures replay
+        run: python3 -I fixtures/site-lab/v1/replay.py
+
   # The tests are split across two runners (nextest `--partition count:N/2` covers every test exactly
   # once). One runner took about 21 minutes, of which about 14 was the tests themselves, and it was
   # the slowest job on every pull request. Each runner compiles the workspace itself, from the same cache.
