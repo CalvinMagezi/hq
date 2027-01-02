@@ -60,15 +60,20 @@ fn inside(vault: &Path, rel: &str) -> Result<PathBuf> {
     Ok(full)
 }
 
-/// The opening line of a fence: how many backticks, when it opens a `canvas` block.
-fn opens(line: &str) -> Option<usize> {
+/// The opening line of a fence: how many backticks, when it opens a `kind` block.
+fn opens(line: &str, kind: &str) -> Option<usize> {
     let line = line.trim_end();
     let ticks = line.chars().take_while(|c| *c == '`').count();
-    (ticks >= 3 && line[ticks..].trim() == KIND).then_some(ticks)
+    (ticks >= 3 && line[ticks..].trim() == kind).then_some(ticks)
 }
 
 /// Where the first `canvas` block of `text` is: the whole block with its fences, and the markup.
 pub fn find_block(text: &str) -> Option<(Range<usize>, Range<usize>)> {
+    find_fence(text, KIND)
+}
+
+/// [`find_block`] for a block of another kind.
+pub fn find_fence(text: &str, kind: &str) -> Option<(Range<usize>, Range<usize>)> {
     let mut at = 0;
     let mut open: Option<(usize, usize, usize)> = None;
     // A canvas block shown inside another fence is an example, not the canvas.
@@ -87,7 +92,7 @@ pub fn find_block(text: &str) -> Option<(Range<usize>, Range<usize>)> {
             if closes(n) {
                 other = None;
             }
-        } else if let Some(n) = opens(line) {
+        } else if let Some(n) = opens(line, kind) {
             open = Some((start, at, n));
         } else if ticks >= 3 {
             other = Some(ticks);
@@ -103,20 +108,20 @@ pub fn markup<'a>(text: &'a str, rel: &str) -> Result<&'a str> {
     Ok(&text[body])
 }
 
-fn fenced(markup: &str) -> String {
+pub(crate) fn fenced(kind: &str, markup: &str) -> String {
     let longest = markup
         .lines()
         .map(|l| l.trim_start().chars().take_while(|c| *c == '`').count())
         .max()
         .unwrap_or(0);
     let fence = "`".repeat((longest + 1).max(3));
-    format!("{fence}{KIND}\n{}\n{fence}", markup.trim_matches('\n'))
+    format!("{fence}{kind}\n{}\n{fence}", markup.trim_matches('\n'))
 }
 
 /// `text` with its canvas block replaced by `markup`, or with one added at the end. Every other
 /// byte stays as it was.
 pub fn with_markup(text: &str, markup: &str) -> String {
-    let block = fenced(markup);
+    let block = fenced(KIND, markup);
     match find_block(text) {
         Some((whole, _)) => format!("{}{block}{}", &text[..whole.start], &text[whole.end..]),
         None => {
@@ -132,7 +137,7 @@ pub fn new_note(title: &str, markup: &str) -> String {
     format!(
         "---\ntitle: \"{}\"\nsuite_kind: {KIND}\n---\n\n{}\n",
         title.replace('"', "\\\""),
-        fenced(markup)
+        fenced(KIND, markup)
     )
 }
 

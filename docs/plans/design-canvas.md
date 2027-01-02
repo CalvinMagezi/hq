@@ -68,6 +68,36 @@ helper's write is then refused), and parts smaller than a board.
    a picture.
 5. **In the apps.** Draw canvas blocks inline in chat and notes on web, desktop and Android.
 
+## Layout studies
+
+`layout_study` (engine `crates/hq-study`, tool in `crates/hq-tools-canvas`) is one canvas note read five
+ways. The problem: choosing between building something as it is, patching it or enlarging it, with
+numbers a person can check. The note holds a `study` block (the source) and a `canvas` block drawn from it.
+
+| Action | What it does |
+|---|---|
+| `explain` | Traces a shown total to its lines, measurements and prices |
+| `design` | Edits measurements, prices and alternatives, and imports Ekifo ingest lines |
+| `simulate` | With `changes`, a what-if that saves nothing. Without, exports a comparison sheet note, a GLB per option and its binding file |
+| `operate` | Words one review task for one revision of one option. The caller creates it after the owner says yes, then links its id |
+| `inspect` | Shows evidence, age of each reading and quote, uncertainty and what is still unknown |
+
+An unknown price or dimension is never counted as zero: the total says "known subtotal" and lists what is
+missing. A revision is a hash of the numbers an alternative uses, so a changed dimension marks earlier
+exports, decisions and tasks stale and keeps them. A binding file (`site.model_binding.v1`) ties GLB node
+names to entity ids, and says `null` where there is none.
+
+Try it: `cargo test -p hq-study && cargo test -p hq-tools-canvas study`. The made-up example is
+`crates/hq-study/assets/example.json` and the format is `crates/hq-study/assets/REFERENCE.md`.
+
+Known limits: no tapping a shape to select it (every element has a number and an id, asked for in chat);
+the yes before a task is a conversation, not a card of its own (`task_create` keeps its own rules); a field
+measurement is matched to a study measurement by its label; the 3D view is low detail (posts, rails,
+boxes); planned areas from a capture app are not read as current; nothing is sent back to Ekifo.
+
+Migration: none. No database or config change, and notes without a `study` block are untouched. Rollback:
+revert the change; study notes stay readable Markdown and their drawings stay canvas notes.
+
 ## Deliberately not built
 
 - No human drawing surface. The owner asks in words; the output is pictures.

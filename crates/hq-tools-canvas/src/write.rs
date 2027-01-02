@@ -135,7 +135,12 @@ fn stem(rel: &str) -> &str {
 }
 
 /// Writes a picture of the note `rel` to this month's exports as `name`, never over another file.
-fn keep(vault: &Path, rel: &str, name: &str, drawn: &hq_canvas::Picture) -> Result<Value> {
+pub(crate) fn keep(
+    vault: &Path,
+    rel: &str,
+    name: &str,
+    drawn: &hq_canvas::Picture,
+) -> Result<Value> {
     let month = hq_tool_api::files::exports_month_dir();
     std::fs::create_dir_all(vault.join(&month))?;
     let path = hq_tool_api::files::unique_path(
@@ -172,7 +177,7 @@ fn unchanged(vault: &Path, rel: &str, args: &Value, required: bool) -> Result<()
 }
 
 /// Runs `write` under the note's lock when there is a seam.
-fn locked(
+pub(crate) fn locked(
     seam: Option<&SharedSeam>,
     rel: &str,
     args: &Value,

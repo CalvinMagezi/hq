@@ -4,6 +4,7 @@ members = [
     "crates/hq-cli",
     "crates/hq-canvas",
     "crates/hq-tools-canvas",
+    "crates/hq-study",
     "crates/hq-apkpatch",
     "crates/hq-gate",
     "crates/hq-lease",
@@ -199,6 +200,7 @@ hq-syntax = { path = "crates/hq-syntax" }
 hq-tools-office = { path = "crates/hq-tools-office" }
 hq-canvas = { path = "crates/hq-canvas" }
 hq-tools-canvas = { path = "crates/hq-tools-canvas" }
+hq-study = { path = "crates/hq-study" }
 hq-tools-web = { path = "crates/hq-tools-web" }
 hq-tools-coding = { path = "crates/hq-tools-coding" }
 hq-web = { path = "crates/hq-web" }
