@@ -7,8 +7,10 @@
 //! **held**: its tokens and key are kept, it gets nothing, and the owner turns it back on with one
 //! press. A connection made after the copy is simply unknown here and connects again.
 //!
+//! The rules and folders HQ may use without asking are ended at the same time (`copy_reset`).
+//!
 //! The one copy that is known to be current is the last backup of a planned move, taken after the
-//! old hub stopped. [`release`] lifts the holds that restore placed.
+//! old hub stopped. [`release`] lifts the holds that restore placed and puts those back.
 
 use std::path::Path;
 
@@ -17,7 +19,7 @@ use hq_core::types::{ValueItem, ValueKind};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 
-use crate::{actors, value_items, write_tx};
+use crate::{actors, copy_reset, value_items, write_tx};
 
 /// Held by the latest restore. A planned move lifts these.
 const NEW: &str = "copy";
@@ -35,21 +37,34 @@ pub struct Held {
     pub connections: usize,
     /// Outside agents with a key of their own, not counting ones already paused.
     pub agent_keys: usize,
+    /// Standing permissions [`hold`] ended. Only [`hold`] counts them.
+    pub permissions: usize,
 }
 
 impl Held {
     pub fn any(&self) -> bool {
-        self.connections + self.agent_keys > 0
+        self.connections + self.agent_keys + self.permissions > 0
     }
 
     /// One plain sentence, for a command line.
     pub fn sentence(&self) -> String {
-        format!(
-            "{} connected app(s) and {} agent key(s) are on hold, because a copy cannot know what \
-             you disconnected after it was made. Turn each back on in Activity, Who can get in, \
-             or with `hq connector resume <id>`.",
-            self.connections, self.agent_keys
-        )
+        let mut said = Vec::new();
+        if self.connections + self.agent_keys > 0 {
+            said.push(format!(
+                "{} connected app(s) and {} agent key(s) are on hold, because a copy cannot know \
+                 what you disconnected after it was made. Turn each back on in Activity, Who can \
+                 get in, or with `hq connector resume <id>`.",
+                self.connections, self.agent_keys
+            ));
+        }
+        if self.permissions > 0 {
+            said.push(
+                "The rules, folders, sites and passes you had allowed are cleared, and HQ asks \
+                 again when it needs one."
+                    .to_string(),
+            );
+        }
+        said.join(" ")
     }
 }
 
@@ -76,6 +91,7 @@ pub fn held(conn: &Connection) -> Result<Held> {
         agent_keys: count(
             "SELECT COUNT(*) FROM principals WHERE hold IS NOT NULL AND state = 'active'",
         )?,
+        permissions: 0,
     })
 }
 
@@ -128,8 +144,12 @@ pub fn hold(conn: &Connection) -> Result<Held> {
     tx.execute("DELETE FROM mcp_oauth_codes WHERE used = 0", [])?;
     tx.execute("DELETE FROM mcp_oauth_requests", [])?;
     tx.execute("DELETE FROM mcp_connector_arming", [])?;
+    let permissions = copy_reset::set_aside(&tx)?;
     tell(&tx)?;
-    let done = held(&tx)?;
+    let done = Held {
+        permissions,
+        ..held(&tx)?
+    };
     tx.commit()?;
     Ok(done)
 }
@@ -146,6 +166,7 @@ pub fn release(conn: &Connection) -> Result<Held> {
         "UPDATE principals SET hold = NULL WHERE hold = ?1",
         params![NEW],
     )?;
+    copy_reset::put_back(&tx)?;
     tell(&tx)?;
     let left = held(&tx)?;
     tx.commit()?;
@@ -206,27 +227,20 @@ pub(crate) fn resumed_agent(conn: &Connection, principal_id: &str, now: i64) -> 
     tell(conn)
 }
 
-/// [`hold`] on a database file that a restore has just written and nothing has open. A file with
-/// no live connection in it, a database from before there were any included, is left as it is.
+/// [`hold`] on a database file that a restore has just written and nothing has open. A file that
+/// is not HQ's database is left as it is.
 pub fn hold_file(path: &Path) -> Result<Held> {
     let conn = Connection::open(path)
         .with_context(|| format!("opening the restored database at {}", path.display()))?;
-    let exists = |table: &str| -> Result<bool> {
-        Ok(conn
-            .query_row(
-                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1",
-                params![table],
-                |_| Ok(()),
-            )
-            .optional()?
-            .is_some())
-    };
-    let any = |sql: &str| -> Result<bool> { Ok(conn.query_row(sql, [], |r| r.get(0))?) };
-    let grants = exists("mcp_oauth_grants")?
-        && any("SELECT EXISTS(SELECT 1 FROM mcp_oauth_grants WHERE revoked_at IS NULL)")?;
-    let keys = exists("principals")?
-        && any("SELECT EXISTS(SELECT 1 FROM principals WHERE state != 'revoked')")?;
-    if !grants && !keys {
+    let hq = conn
+        .query_row(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_version'",
+            [],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some();
+    if !hq {
         return Ok(Held::default());
     }
     crate::migrations::run(&conn)?;

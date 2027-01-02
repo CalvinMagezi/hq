@@ -354,8 +354,11 @@ including a typed word that is not on the list, which is reported by its positio
 
 **Connected apps and agent keys come back on hold.** A backup cannot know what you disconnected after
 it was made, so a restored HQ refuses every connection and agent key until you turn it back on
-(Activity, **Who can get in**, or `hq connector resume <id>`). The restore says how many are held. Web
-sign-ins and other standing permissions in the database are restored as they were.
+(Activity, **Who can get in**, or `hq connector resume <id>`). The restore says how many are held.
+
+**Standing permissions are cleared.** For the same reason, the rules you let HQ follow without asking,
+folder, command and sandbox grants, passes, and trusted sites are ended by a restore, and HQ asks
+again when it needs one. Web sign-ins are restored as they were.
 
 The restore is checked before anything is put in place:
 

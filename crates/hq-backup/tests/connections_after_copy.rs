@@ -261,3 +261,42 @@ fn what_the_owner_decides_on_the_new_hub_survives_a_restart() {
     })
     .unwrap();
 }
+
+/// One of each standing yes the owner can give, and how to count the ones still in force.
+const GIVE: &str = "
+    INSERT INTO owner_command_grants (scope, host, cwd, kind, created_at, expires_at)
+        VALUES ('web:main', 'laptop', '/work/demo', 'git commit', 1, 9999999999);
+    INSERT INTO owner_folder_grants (scope, root, created_at, expires_at)
+        VALUES ('web:main', '/work/demo', 1, 9999999999);
+    INSERT INTO session_folder_grants (host, path, requested_by, approved_at)
+        VALUES ('laptop', '/work/demo', 'handoff key', 1);
+    INSERT INTO approval_rules (project, tool, shape, destination, created_at, expires_at)
+        VALUES ('demo', 'git_push', 'branch', 'example/demo', 1, 9999999999);
+    INSERT INTO fetch_trusted_domains (domain, added_at) VALUES ('example.com', '2027-01-01');
+    INSERT INTO fetch_site_grants (host, scope, whole_site, updated_at)
+        VALUES ('example.org', 'web:main', 1, '2027-01-01');
+    INSERT INTO skip_permissions (id, started_at) VALUES ('sk-1', 1);
+";
+const IN_FORCE: &str = "SELECT
+    (SELECT COUNT(*) FROM owner_command_grants WHERE revoked_at IS NULL)
+  + (SELECT COUNT(*) FROM owner_folder_grants WHERE revoked_at IS NULL)
+  + (SELECT COUNT(*) FROM session_folder_grants WHERE revoked_at IS NULL)
+  + (SELECT COUNT(*) FROM approval_rules WHERE removed_at IS NULL)
+  + (SELECT COUNT(*) FROM fetch_trusted_domains)
+  + (SELECT COUNT(*) FROM fetch_site_grants)
+  + (SELECT COUNT(*) FROM skip_permissions WHERE ended_at IS NULL)";
+
+#[test]
+fn what_the_owner_always_allowed_is_asked_again_after_a_surprise_move() {
+    let hub = hub();
+    hub.db.with_conn(|c| Ok(c.execute_batch(GIVE)?)).unwrap();
+    let copy = live_copy(&hub);
+    let taken_over = hub.dir.path().join("taken-over");
+    mirror::export(&copy, &taken_over).unwrap();
+
+    let db = Database::open(&taken_over.join(DB_RELATIVE)).unwrap();
+    let left: i64 = db
+        .with_conn(|c| Ok(c.query_row(IN_FORCE, [], |r| r.get(0))?))
+        .unwrap();
+    assert_eq!(left, 0, "a copy brought back what HQ may do without asking");
+}
