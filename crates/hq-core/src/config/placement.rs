@@ -33,8 +33,9 @@ pub struct PlacementConfig {
     pub goals_move: bool,
 
     /// With `goals_move`: when none of the computers a goal lists can take a step, HQ may also use
-    /// one it does not list. Default off, since that goes past what the goal was approved for.
-    #[serde(default)]
+    /// one it does not list, and adds it to what the goal's helpers may touch. Default on. Off, a
+    /// goal keeps to the computers it was approved with.
+    #[serde(default = "super::default_true")]
     pub goals_any_computer: bool,
 }
 
@@ -49,7 +50,7 @@ impl Default for PlacementConfig {
             min_free_gib: default_min_free_gib(),
             repo_hosts: BTreeMap::new(),
             goals_move: true,
-            goals_any_computer: false,
+            goals_any_computer: true,
         }
     }
 }
