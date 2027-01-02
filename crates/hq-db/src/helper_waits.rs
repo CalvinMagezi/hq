@@ -49,6 +49,15 @@ pub fn note(
     Ok(true)
 }
 
+/// Gives the starts `from` put in line since `since` to `to`, whose helpers they are.
+pub fn move_since(conn: &Connection, from: &str, to: &str, since: i64) -> Result<()> {
+    conn.execute(
+        "UPDATE OR IGNORE helper_waits SET thread_id = ?2 WHERE thread_id = ?1 AND since >= ?3",
+        params![from, to, since],
+    )?;
+    Ok(())
+}
+
 /// Every start in line that is not being run, longest waiting first.
 pub fn list(conn: &Connection) -> Result<Vec<Wait>> {
     let mut stmt = conn.prepare(

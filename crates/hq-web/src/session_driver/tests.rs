@@ -2344,3 +2344,29 @@ fn a_helper_is_not_dropped_for_a_task_that_is_not_its_own_to_finish() {
         assert!(why.is_none(), "{status} {purpose}: {why:?}");
     }
 }
+
+/// A job's helpers were asked for in the main chat, before the job left it.
+#[test]
+fn a_job_reads_the_ask_it_started_from_and_nothing_said_in_main_after() {
+    let state = test_state();
+    let job = state
+        .db
+        .with_conn(|c| {
+            let main = hq_db::chat::main_thread(c)?.thread_id;
+            hq_db::chat::add_message(c, &main, "user", "Review the parser branch")?;
+            let line = hq_db::chat::add_message_with_meta(c, &main, "assistant", "Moved", None)?;
+            let job = hq_db::streams::create_chat(c, "Parser")?;
+            hq_db::streams::add(c, &job, &main, &line.message_id, "Parser", "2030-01-01")?;
+            hq_db::chat::add_message(c, &main, "user", "What is for lunch?")?;
+            hq_db::chat::add_message(c, &job, "user", "Use the new fixtures")?;
+            Ok(job)
+        })
+        .unwrap();
+
+    let words = carry_on::owner_words(&state.db, &job, "");
+
+    let said = format!("{words:?}");
+    assert!(said.contains("Review the parser branch"), "{said}");
+    assert!(said.contains("Use the new fixtures"), "{said}");
+    assert!(!said.contains("lunch"), "{said}");
+}

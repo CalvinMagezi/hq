@@ -69,10 +69,10 @@ pub(super) async fn start(state: &Arc<WsState>, main: &str, split: Split) -> Res
                 .into(),
         );
     }
+    let any = streams::MAX_RUNNING - super::stream::replying(&state.db, &turns);
     let free = state
         .db
         .with_conn(|c| {
-            let any = streams::MAX_RUNNING - streams::running_count(c)?;
             let split = streams::MAX_SPLIT - streams::split_running_count(c)?;
             Ok(any.min(split).max(0))
         })

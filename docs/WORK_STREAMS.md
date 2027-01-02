@@ -2,7 +2,7 @@
 audience: owner
 order: 17
 summary: "Give HQ the next job while it is still on the last one: the job card, its own chat, and the answer."
-updated: 2026-12-29
+updated: 2027-01-02
 ---
 
 # Work streams
@@ -21,8 +21,9 @@ or changing what it is doing. HQ can also split one ask into such jobs by itself
 - To correct the job the main chat is on, pick **Add to this one instead** above the box. To correct
   a job beside it, open that job and write there. When something in the chat is waiting for an
   approval, adding is the choice already made.
-- Three jobs run beside the main chat at most. A fourth is not started: the phone keeps it and sends
-  it when one ends, and the browser gives the words back.
+- Three jobs can be replying beside the main chat at once. A fourth is not started: the phone keeps
+  it and sends it when one ends, and the browser gives the words back. A job that is only waiting
+  for its helpers, or for an answer, takes no place.
 
 There is no chat list and no switcher. The one long chat stays the place things are asked and
 answered.
@@ -39,6 +40,25 @@ to be done one part after the other.
   HQ is called once more when they have all ended and writes the result in the main chat. A push
   says it is ready. Pressing Stop before then drops that last step.
 - One of the three places is always left for a job the owner sends.
+
+## When HQ puts helpers on something
+
+A reply in the main chat that starts helpers hands them to a job of their own, so their updates do
+not fill the chat.
+
+- A line in the chat says "Moved to its own job", with the job's card under it. **Open** shows who
+  is on it and everything they report.
+- The main chat hears from the job when it needs an answer (it ends in choices to tap, or starts
+  with "Needs you:"), and when it ends. Approval cards go to the Inbox as before.
+- Answering in the main chat works: HQ can talk to the job's helpers from there without taking them
+  out of the job. Once a job has ended, the chat takes a helper back when it is asked something new.
+- More work on the same task, or on another step of the same goal, goes back to the job that has it.
+- HQ's code does this after the reply. It does not depend on the model choosing to.
+- Nothing moves while the main chat holds a job card or a charter, and a lone reviewer or monitor
+  stays where it was started.
+- Stop ends the reply that is running, not the job's helpers, so the job stays open.
+
+The move is `hq-web/src/ws/worker.rs`.
 
 ## Following what is running
 
@@ -74,6 +94,8 @@ count always agree.
 - The answer is posted into the main chat with the stream reply's taint, its files and its steps
   (`hq-web/src/ws/stream.rs`). A reply that only started helpers is not the answer: the stream stays
   open until the reply after them.
+- While a job is open, what was started from it (a pull request watch, a command on a computer, a
+  watcher) reports into it (`hq_db::topics::chat::report_thread`).
 - Reminders, routines and tasks made in a stream belong to the main chat.
 - Devices hear `stream_update` when a stream starts, waits and ends. Its answer is what notifies,
   not the reply inside the stream.

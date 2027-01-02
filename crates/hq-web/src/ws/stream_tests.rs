@@ -165,7 +165,8 @@ async fn a_fourth_job_waits_for_a_place() {
     let (state, main) = state();
     busy(&state, &main).await;
     for _ in 0..streams::MAX_RUNNING {
-        started(&state, &main);
+        let job = started(&state, &main);
+        busy(&state, &job.thread_id).await;
     }
     let before = messages(&state, &main).len();
     let mut rx = state.tx.subscribe();

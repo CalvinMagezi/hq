@@ -204,6 +204,43 @@ pub fn running_count(conn: &Connection) -> Result<i64> {
     )?)
 }
 
+/// Whether a helper HQ drives from this chat has yet to say it is done: there is more to hear from
+/// it, even while it sits at its prompt between two instructions.
+pub fn helper_driven(conn: &Connection, thread_id: &str) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM harness_sessions
+          WHERE owner_thread = ?1 AND status = 'running' AND drive = 1 AND origin <> 'desktop'
+            AND done_reported_at IS NULL AND keep_open = 0)",
+        [thread_id],
+        |r| r.get(0),
+    )?)
+}
+
+/// The newest job of `home` that already holds a helper for one of these tasks, or for another
+/// step of the same goal. More work on the same thing goes back to it.
+pub fn job_for_tasks(conn: &Connection, home: &str, task_ids: &[&str]) -> Result<Option<Stream>> {
+    for task in task_ids {
+        let thread: Option<String> = conn
+            .query_row(
+                "SELECT w.thread_id FROM work_streams w
+                   JOIN harness_sessions s ON s.owner_thread = w.thread_id
+                  WHERE w.home_thread = ?1
+                    AND (s.mission_id = ?2 OR s.mission_id IN (
+                          SELECT other.task_id FROM goal_tasks mine
+                            JOIN goal_tasks other ON other.goal_id = mine.goal_id
+                           WHERE mine.task_id = ?2))
+                  ORDER BY w.rowid DESC LIMIT 1",
+                params![home, task],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(thread) = thread {
+            return of(conn, &thread);
+        }
+    }
+    Ok(None)
+}
+
 /// The streams whose answer the home chat still waits for, oldest first.
 pub fn unfinished(conn: &Connection) -> Result<Vec<Stream>> {
     let mut stmt = conn.prepare(&format!(
