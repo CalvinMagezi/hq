@@ -390,6 +390,23 @@ fn safe_title(title: &str) -> String {
     }
 }
 
+/// Fills a note that was just created empty and gets it onto the disk before anyone is told it was
+/// saved. A write that fails takes the file with it, so a full disk leaves no blank note behind.
+fn fill_new_note<W: std::io::Write>(
+    path: &Path,
+    file: &mut W,
+    content: &[u8],
+    sync: impl FnOnce(&mut W) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    let filled = file.write_all(content).and_then(|()| sync(file));
+    if filled.is_err()
+        && let Err(e) = std::fs::remove_file(path)
+    {
+        tracing::warn!("notes: could not remove a note that was not written: {e}");
+    }
+    filled
+}
+
 /// Write `content` to a new file named after `title` in `dir`, adding " N" on collision,
 /// holding the per-note lock for the chosen path so a concurrent writer cannot slip in before
 /// provenance is recorded.
@@ -399,7 +416,6 @@ fn create_unique_locked(
     title: &str,
     content: &str,
 ) -> std::io::Result<(PathBuf, hq_vault::note_lock::NoteGuard)> {
-    use std::io::Write;
     std::fs::create_dir_all(dir)?;
     let base = safe_title(title);
     for n in 0.. {
@@ -417,7 +433,13 @@ fn create_unique_locked(
             .open(&path)
         {
             Ok(mut f) => {
-                f.write_all(content.as_bytes())?;
+                fill_new_note(&path, &mut f, content.as_bytes(), |f| f.sync_all())?;
+                // The new name has to reach the disk too, or a power cut loses the note with it. The
+                // note is already there, so a file system that refuses this is not a failed save.
+                #[cfg(unix)]
+                if let Err(e) = std::fs::File::open(dir).and_then(|d| d.sync_all()) {
+                    tracing::warn!("notes: could not flush the folder: {e}");
+                }
                 return Ok((path, held));
             }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,

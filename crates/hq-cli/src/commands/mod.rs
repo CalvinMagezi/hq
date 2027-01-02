@@ -84,6 +84,8 @@ mod bridge_edge_apps;
 #[cfg(all(unix, feature = "bridge"))]
 mod bridge_input;
 #[cfg(all(unix, feature = "bridge"))]
+mod bridge_port;
+#[cfg(all(unix, feature = "bridge"))]
 pub mod bridge_setup;
 #[cfg(all(unix, feature = "bridge"))]
 pub mod bridge_standby;

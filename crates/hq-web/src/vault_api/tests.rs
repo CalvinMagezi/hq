@@ -916,3 +916,24 @@ async fn a_new_web_note_is_in_recent_at_once() {
     note_create_handler(State(state.clone()), Json(body)).await;
     assert_eq!(recent().await[0]["path"], "Notebooks/Inbox/Standup.md");
 }
+
+#[test]
+fn a_note_that_could_not_be_written_is_not_left_behind() {
+    let dir = vault();
+    let path = dir.path().join("Notebooks/Inbox/Half.md");
+    let mut file = std::fs::File::create_new(&path).unwrap();
+    let full = || std::io::Error::other("no space left on device");
+    let refused = fill_new_note(&path, &mut file, b"one", |_| Err(full()));
+    assert!(refused.is_err());
+    assert!(!path.exists(), "a failed save leaves no blank note");
+
+    let mut file = std::fs::File::create_new(&path).unwrap();
+    let mut asked = false;
+    fill_new_note(&path, &mut file, b"one", |f| {
+        asked = true;
+        f.sync_all()
+    })
+    .unwrap();
+    assert!(asked, "the note is flushed before the save is reported");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "one");
+}
