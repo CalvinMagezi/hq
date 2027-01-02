@@ -1075,6 +1075,31 @@ pub fn move_helper(conn: &Connection, from: &str, to: &str, now: i64) -> Result<
     add_helper(conn, &old.goal_id, &old.task_id, to, &old.purpose, now)
 }
 
+/// The tasks a goal's helper may read because the goal's scope names them, as task ids. Empty for
+/// a session that is not an open helper of a goal still taking work.
+pub fn named_for_helper(conn: &Connection, session_id: &str) -> Result<Vec<String>> {
+    let open: Option<String> = conn
+        .query_row(
+            "SELECT goal_id FROM goal_helpers WHERE session_id = ?1 AND ended_at IS NULL",
+            [session_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(goal) = open.map(|id| require(conn, &id)).transpose()? else {
+        return Ok(Vec::new());
+    };
+    if !goal.state.takes_work() {
+        return Ok(Vec::new());
+    }
+    let mut out = Vec::new();
+    for named in goal.spec.in_scope.named_tasks() {
+        if let Some(task) = crate::tasks::get_task(conn, &named)? {
+            out.push(task.id);
+        }
+    }
+    Ok(out)
+}
+
 /// Helpers of a goal that HQ has not closed.
 pub fn helpers(conn: &Connection, goal_id: &str) -> Result<Vec<Helper>> {
     let mut stmt = conn.prepare(

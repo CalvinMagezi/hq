@@ -158,3 +158,24 @@ fn a_stuck_card_says_when_no_helper_can_start_and_offers_more() {
     assert_eq!(spec.questions.len(), crate::ask::MAX_QUESTIONS);
     assert_eq!(spec.questions.last().unwrap().id, card::STARTS);
 }
+
+#[test]
+fn a_scope_names_tasks_one_by_one_and_as_ranges() {
+    let named = |line: &str| {
+        Scope {
+            other: vec![line.into()],
+            ..Scope::default()
+        }
+        .named_tasks()
+    };
+    assert_eq!(
+        named("App initiative tasks APP-008..APP-010, and APP-2-003."),
+        ["APP-008", "APP-009", "APP-010", "APP-2-003"]
+    );
+    assert_eq!(named("APP-098..100"), ["APP-098", "APP-099", "APP-100"]);
+    assert!(named("example/app pull requests and CI, v1..v2, APP-1..OTHER-3").is_empty());
+    assert!(
+        named("APP-1..999999").len() <= 200,
+        "a huge range is cut off"
+    );
+}

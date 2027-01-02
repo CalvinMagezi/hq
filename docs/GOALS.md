@@ -143,6 +143,11 @@ A goal does not wait for you to notice that something stopped it.
 The goal's page, `goal_get` and HQ's chat updates name what is in the way of each step or part: why,
 what happens next, and whether it is on you. A computer that cannot be reached is yours to wake.
 
+## What a helper may read
+
+A goal's helper works its own step. It may also read, and not change, the tasks the goal's scope
+names by id, such as `APP-007` or `APP-005..APP-012`, while it is working for the goal.
+
 ## Who checks the work
 
 A finished step is checked by a model of another family than the one that did it, when you have set
