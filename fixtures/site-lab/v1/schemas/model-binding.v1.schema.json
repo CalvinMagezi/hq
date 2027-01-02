@@ -1,0 +1,83 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "site.model_binding.v1: model nodes to world entities",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "site_id",
+    "scenario",
+    "model_revision",
+    "origin",
+    "up_axis",
+    "unit",
+    "scale",
+    "evidence_ids",
+    "nodes"
+  ],
+  "properties": {
+    "schema": {
+      "const": "site.model_binding.v1"
+    },
+    "site_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9.-]*$"
+    },
+    "scenario": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9.-]*$"
+    },
+    "model_revision": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9.-]*$"
+    },
+    "origin": {
+      "type": "string",
+      "minLength": 1
+    },
+    "up_axis": {
+      "enum": [
+        "+Y",
+        "+Z"
+      ]
+    },
+    "unit": {
+      "const": "mm"
+    },
+    "scale": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "evidence_ids": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "nodes": {
+      "type": "array",
+      "items": {
+        "title": "node",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "node_id",
+          "entity_id"
+        ],
+        "properties": {
+          "node_id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9.-]*$"
+          },
+          "entity_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      }
+    }
+  }
+}

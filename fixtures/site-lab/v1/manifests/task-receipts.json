@@ -1,0 +1,19 @@
+{
+  "depends_on": [
+    "schemas/task-receipt.v1.schema.json"
+  ],
+  "files": [
+    {
+      "digest": "sha256:fa9ca973860d6e122e5ff0c9cdfa562c632d6d0cf701f66497c7a3ca4b3d6e40",
+      "path": "site/task-receipts.json",
+      "size": 1779
+    }
+  ],
+  "manifest": "task-receipts",
+  "producer": "fixtures/site-lab/v1",
+  "schema": "site.manifest.v1",
+  "schema_version": "site.task_receipt.v1",
+  "scope": {
+    "site_id": "lab-01"
+  }
+}

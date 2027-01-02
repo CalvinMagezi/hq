@@ -1,0 +1,75 @@
+{
+  "applied_later": [],
+  "case": "two-entries-one-total",
+  "days": {
+    "2030-03-01": {
+      "complete": false,
+      "confirmed_total_ml": null,
+      "sessions": {
+        "s-0301-am": {
+          "entries": [
+            {
+              "current": "ev-0101",
+              "disputed": false,
+              "history": [
+                "ev-0101"
+              ],
+              "observed_at": "2030-03-01T06:10:00+03:00",
+              "quantity_ml": 12500
+            },
+            {
+              "current": "ev-0301",
+              "disputed": false,
+              "history": [
+                "ev-0301"
+              ],
+              "observed_at": "2030-03-01T06:12:00+03:00",
+              "quantity_ml": 3000
+            }
+          ],
+          "flags": [
+            "multiple_entries"
+          ],
+          "status": "review"
+        }
+      }
+    }
+  },
+  "derived": {
+    "content_digest": "sha256:6ed2c6daf399c8893881c00ef20eb1f89582b106aaee1cfe993cfc421ab9865f",
+    "generated_at": "2030-03-10T00:00:00+00:00",
+    "inputs": [
+      {
+        "digest": "sha256:6e74576ff4dda8b71d16276fcbf28a7adb1f89665b682e5787b010727fbf33fe",
+        "event_id": "ev-0101"
+      },
+      {
+        "digest": "sha256:a77600b2b536d321b59f630daa6042651571b8c27cb3ba9421bb1f4e1dd9c887",
+        "event_id": "ev-0301"
+      }
+    ],
+    "rule_version": "milk-register-rules/1",
+    "scope": {
+      "register_id": "register-demo",
+      "site_id": "lab-01"
+    }
+  },
+  "event_flags": {},
+  "held_unprocessed": [],
+  "quarantined": [],
+  "receipts": [
+    {
+      "event_id": "ev-0101",
+      "receipt": "rcpt-1-001",
+      "received_at": "2030-03-01T06:19:00+03:00",
+      "status": "accepted"
+    },
+    {
+      "event_id": "ev-0301",
+      "receipt": "rcpt-1-002",
+      "received_at": "2030-03-01T06:20:00+03:00",
+      "status": "accepted"
+    }
+  ],
+  "still_pending": []
+}

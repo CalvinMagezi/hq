@@ -294,6 +294,21 @@ pub(crate) fn turn_history(
     (history, shown)
 }
 
+/// The chat [`turn_history`] was read from, under which a summary of it is kept for the next
+/// message: the main thread for the owner, so the web's summary serves a relay and the other way
+/// round; for any other chat, its own.
+pub(crate) fn history_chat(db: Option<&Database>, mirror: &Mirror) -> Option<String> {
+    if !mirror.place.main {
+        return Some(format!(
+            "{}:{}",
+            mirror.place.platform, mirror.place.external_id
+        ));
+    }
+    db?.with_conn(hq_db::chat::main_thread)
+        .ok()
+        .map(|t| t.thread_id)
+}
+
 /// The topic card for the owner's own message on a relay, as the web and the phone build it
 /// (`topics.route: card`): a few lines naming the topic the router was sure of, for the turn
 /// note in place of the plain topic list. Only the owner's chat (the main thread) has one, and a
@@ -616,6 +631,20 @@ mod topic_card_tests {
             thread_sync: crate::thread_sync::ThreadSync::new(db.clone(), None),
             taint: Default::default(),
         }
+    }
+
+    /// The owner's summaries are kept under the main chat, as the web's are; a guest's chat
+    /// never shares one with it.
+    #[test]
+    fn a_relay_keeps_its_summaries_under_the_chat_it_read() {
+        let db = Arc::new(Database::open_memory().unwrap());
+        let main = db.with_conn(hq_db::chat::main_thread).unwrap().thread_id;
+        assert_eq!(history_chat(Some(&db), &mirror(&db, true)), Some(main));
+        assert_eq!(
+            history_chat(Some(&db), &mirror(&db, false)).as_deref(),
+            Some("telegram:42")
+        );
+        assert_eq!(history_chat(None, &mirror(&db, true)), None);
     }
 
     /// The owner's own message on Telegram gets the card the phone would get, a guest's gets none.

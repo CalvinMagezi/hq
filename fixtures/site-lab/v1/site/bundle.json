@@ -1,0 +1,63 @@
+{
+  "bundle": {
+    "schema": "site.bundle.v1",
+    "bundle_id": "bundle-1",
+    "site_id": "lab-01",
+    "recipient": "node-c",
+    "grant_expires_at": 1898503600,
+    "minimum_schema": "site.milk.v1",
+    "depends_on": [],
+    "files": [
+      {
+        "path": "summary.json",
+        "digest": "sha256:4f26fb46e0c2ccecbe52c1d869175fab2596dc87f6271af85ed058ac026fde70",
+        "size": 29,
+        "priority": "summary"
+      },
+      {
+        "path": "media.bin",
+        "digest": "sha256:f893dd0adf9e89629ef929f6a5352bbefee8d3113124b234fcdf4ba74dc295f0",
+        "size": 19,
+        "priority": "media"
+      }
+    ]
+  },
+  "attempts": [
+    {
+      "name": "wrong receiver",
+      "receiver": "node-b",
+      "at": 1898500000
+    },
+    {
+      "name": "grant expired",
+      "receiver": "node-c",
+      "at": 1898503600
+    },
+    {
+      "name": "interrupted",
+      "receiver": "node-c",
+      "at": 1898500000,
+      "not_received": [
+        "media.bin"
+      ]
+    },
+    {
+      "name": "damaged",
+      "receiver": "node-c",
+      "at": 1898500000,
+      "received_digests": {
+        "media.bin": "sha256:41f0c27c00e8018f7715b5f50f67b5b54c229c1b843a014152785d9005f58fde"
+      }
+    },
+    {
+      "name": "complete",
+      "receiver": "node-c",
+      "at": 1898500000
+    },
+    {
+      "name": "second courier",
+      "receiver": "node-c",
+      "at": 1898500000
+    }
+  ]
+}
