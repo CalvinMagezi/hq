@@ -49,6 +49,9 @@ pub type SteerInbox = Arc<std::sync::Mutex<Option<String>>>;
 pub struct NativeHqHooks {
     /// Prior conversation turns to inject before the prompt (relay). System messages skipped.
     pub history: Vec<ChatMessage>,
+    /// The chat thread `history` was read from, so a summary a turn writes of it serves that
+    /// chat's next message too. `None` keeps nothing.
+    pub history_chat: Option<String>,
     /// Live event subscriber (relay ActivityFeed). Registered before the prompt runs.
     pub on_event: Option<Box<dyn Fn(SessionEvent) + Send + Sync + 'static>>,
     /// Called once with the session's cancel flag after build, so a surface can wire
@@ -429,6 +432,9 @@ pub async fn run_native_hq(
         if msg.role != MessageRole::System {
             session.push_message(msg);
         }
+    }
+    if let Some(chat) = hooks.history_chat.take() {
+        session.keep_compactions_for(chat);
     }
     if let Some(cb) = hooks.on_cancel {
         cb(session.cancel_handle());
