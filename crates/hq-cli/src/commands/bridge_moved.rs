@@ -95,8 +95,8 @@ pub(crate) fn take_over(
         old_hub_may_show: false,
         old_hub_keeps_copy: false,
         rules_carried: false,
-        connections_held: held.connections.len(),
-        keys_held: held.agent_keys.len(),
+        connections_held: held.connections,
+        keys_held: held.agent_keys,
     };
     if let Some(id) = old.id {
         let id = id.trim().to_ascii_lowercase();
@@ -269,43 +269,44 @@ mod tests {
         assert_eq!(newer_claim(&state(1), &me, &says(4, &me)), Some(4));
     }
 
-    fn connect(db: &Database) -> String {
-        use hq_db::mcp_connector::{self as store, Approval, GrantScope, NewClient, NewRequest};
+    /// One connected app, made the way the consent page makes it.
+    fn connect(db: &Database) {
+        use hq_db::mcp_connector::{self as store, Approval, GrantScope, NewRequest, Pending};
+        let (client_id, redirect_uri) = (
+            "https://example.com/client.json",
+            "https://example.com/callback",
+        );
         db.with_conn(|c| {
             let now = 1_800_000_000;
             store::arm(c, now + 60)?;
-            let id = store::create_request(
-                c,
-                &NewRequest {
-                    client: NewClient {
-                        id: "client-1",
-                        name: "Claude",
-                    },
-                    redirect_uri: "https://app.example.com/callback",
-                    state: None,
-                    code_challenge: "challenge",
-                    requested_scope: GrantScope::Read,
-                    resource: "https://hq.example.com/mcp",
-                },
-                now,
-            )?;
-            let approval = Approval {
-                scope: GrantScope::Read,
-                label: "Laptop Claude",
-                lifetime_days: None,
+            let request = NewRequest {
+                client_id,
+                client_name: "Invented client",
+                redirect_uri,
+                state: None,
+                code_challenge: "challenge",
+                resource: "https://hq.example.com/mcp",
+                scope: "hq",
             };
-            let approved = store::approve_request(c, &id, &approval, now)?;
-            let (code, _) = store::redeem_code(
-                c,
-                &approved.code,
-                "client-1",
-                "https://app.example.com/callback",
-                now,
-            )?
-            .expect("a fresh code redeems");
-            Ok(code.grant_id)
+            let Pending::Created(id) = store::create_request(c, &request, "binder", now)? else {
+                panic!("the window is open");
+            };
+            let Approval::Issued { code, .. } =
+                store::approve_request(c, &id, "binder", GrantScope::Full, "Invented", now)?
+            else {
+                panic!("approved");
+            };
+            let exchange = store::CodeExchange {
+                code: &code,
+                client_id,
+                redirect_uri,
+                challenge: "challenge",
+                resource: None,
+            };
+            store::redeem_code(c, &exchange, now)?.expect("tokens");
+            Ok(())
         })
-        .unwrap()
+        .unwrap();
     }
 
     #[test]
