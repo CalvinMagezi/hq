@@ -403,3 +403,25 @@ fn an_advertisement_carries_what_the_facts_say_and_leaves_out_what_they_do_not()
         (None, None, None)
     );
 }
+
+/// The shared site-lab samples carry only the core fields, with one deliberately expired.
+#[test]
+fn the_shared_site_lab_advertisements_are_read_and_the_expired_one_is_passed_over() {
+    let devices: Vec<Advertisement> = serde_json::from_str(include_str!(
+        "../../../../fixtures/site-lab/v1/site/capabilities.json"
+    ))
+    .unwrap();
+    assert!(devices.iter().all(|d| d.schema == ADVERTISEMENT_SCHEMA));
+    let report = decide(
+        &plan(vec![Job {
+            id: "j".into(),
+            ..Default::default()
+        }]),
+        &devices,
+        1_898_500_000,
+    );
+    let d = &report.decisions[0];
+    assert_eq!(d.node_id.as_deref(), Some("node-a"));
+    assert!(reasons(d, "node-b").contains("minutes old"), "{d:?}");
+    assert!(reasons(d, "node-c").is_empty());
+}
