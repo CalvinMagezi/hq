@@ -21,6 +21,7 @@ pub mod next_step;
 pub mod now;
 pub mod offers;
 pub mod operation;
+pub mod review;
 mod usage;
 
 pub use usage::{Recorded, Use, used_tools};
@@ -156,6 +157,29 @@ pub enum Readiness {
     Unavailable,
 }
 
+/// Why a capability is not ready here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Blocked {
+    /// Something can be set up: a model key, a program, a computer to run on.
+    Setup,
+    /// This install does not have the tool at all.
+    NotHere,
+}
+
+fn blocked(
+    cap: &Capability,
+    install: &Install,
+    has_tool: &dyn Fn(&str) -> bool,
+) -> Option<Blocked> {
+    if !cap.tools.iter().all(|t| has_tool(t)) {
+        Some(Blocked::NotHere)
+    } else if cap.needs.iter().any(|n| !install.has(*n)) {
+        Some(Blocked::Setup)
+    } else {
+        None
+    }
+}
+
 fn readiness(cap: &Capability, install: &Install, has_tool: &dyn Fn(&str) -> bool) -> Readiness {
     if !cap.tools.iter().all(|t| has_tool(t)) {
         return Readiness::Unavailable;
@@ -191,6 +215,12 @@ pub struct Offer {
     pub counted: Vec<String>,
     #[serde(skip)]
     pub offer: bool,
+    #[serde(skip)]
+    pub blocked_by: Option<Blocked>,
+    /// HQ has a way to bring this up unasked: a line in the model's block, or an offer under a
+    /// reply. The empty chat's chips do not count, since a chat with messages shows none.
+    #[serde(skip)]
+    pub raised: bool,
 }
 
 impl Offer {
@@ -207,10 +237,17 @@ pub fn resolve(
     has_tool: &dyn Fn(&str) -> bool,
     recorded: &[Recorded],
 ) -> Vec<Offer> {
+    let in_block: Vec<&str> = block_lines(catalog, install, has_tool)
+        .into_iter()
+        .map(|(c, _)| c.id.as_str())
+        .collect();
     catalog
         .iter()
         .map(|cap| {
             let usage = usage::of(cap.counted(), recorded);
+            let offered_under_a_reply = hq_db::offers::KIND_CAPABILITY
+                .iter()
+                .any(|(_, id)| *id == cap.id);
             Offer {
                 id: cap.id.clone(),
                 group: cap.group.clone(),
@@ -221,6 +258,8 @@ pub fn resolve(
                 use_unknown: usage == Use::Unknown,
                 counted: cap.counted().to_vec(),
                 offer: cap.offer,
+                blocked_by: blocked(cap, install, has_tool),
+                raised: offered_under_a_reply || in_block.contains(&cap.id.as_str()),
             }
         })
         .collect()
@@ -248,6 +287,28 @@ HQ can also do these on this install. When one would clearly help with what the 
 and they do not seem to know about it, offer it in one short sentence at the end of your reply, \
 at most one per reply. Never list them.\n";
 
+/// The capabilities that fit the model's block, each with its line, in catalog order.
+fn block_lines<'a>(
+    catalog: &'a [Capability],
+    install: &Install,
+    has_tool: &dyn Fn(&str) -> bool,
+) -> Vec<(&'a Capability, String)> {
+    let mut bytes = BLOCK_HEAD.len();
+    let mut lines = Vec::new();
+    let ready = catalog
+        .iter()
+        .filter(|c| c.offer && readiness(c, install, has_tool) == Readiness::Ready);
+    for c in ready {
+        let line = format!("- {} ({})\n", c.says, c.tools.join(", "));
+        if lines.len() == BLOCK_MAX_LINES || bytes + line.len() > BLOCK_MAX_BYTES {
+            break;
+        }
+        bytes += line.len();
+        lines.push((c, line));
+    }
+    lines
+}
+
 /// The block of capabilities the model may offer: what is ready on this install, in catalog
 /// order. It takes no usage on purpose. What the person has or has not used never reaches a
 /// model provider; choosing by usage happens only on the device (the chips, the digest).
@@ -256,20 +317,12 @@ pub fn prompt_block(
     install: &Install,
     has_tool: &dyn Fn(&str) -> bool,
 ) -> Option<String> {
-    let mut block = String::from(BLOCK_HEAD);
-    let mut lines = 0;
-    let ready = catalog
-        .iter()
-        .filter(|c| c.offer && readiness(c, install, has_tool) == Readiness::Ready);
-    for c in ready {
-        let line = format!("- {} ({})\n", c.says, c.tools.join(", "));
-        if lines == BLOCK_MAX_LINES || block.len() + line.len() > BLOCK_MAX_BYTES {
-            break;
-        }
-        block.push_str(&line);
-        lines += 1;
+    let lines = block_lines(catalog, install, has_tool);
+    if lines.is_empty() {
+        return None;
     }
-    (lines > 0).then_some(block)
+    let body: String = lines.into_iter().map(|(_, line)| line).collect();
+    Some(format!("{BLOCK_HEAD}{body}"))
 }
 
 #[cfg(test)]

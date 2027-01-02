@@ -127,6 +127,10 @@ const FILES: &[(&str, &str)] = &[
         include_str!("../src/capabilities/operation.rs"),
     ),
     (
+        "hq-tools/src/capabilities/review.rs",
+        include_str!("../src/capabilities/review.rs"),
+    ),
+    (
         "hq-tools/src/capabilities/usage.rs",
         include_str!("../src/capabilities/usage.rs"),
     ),

@@ -15,6 +15,7 @@ use hq_tools::capabilities::adoption::{AdoptionReport, report};
 use hq_tools::capabilities::offers::{
     Comparison, DEFAULT_REPLAY_DAYS, ReplayReport, offer_says, ready_detectors, replay,
 };
+use hq_tools::capabilities::review::{Review, State};
 use hq_tools::capabilities::{Install, catalog, resolve, used_tools};
 
 const DAY: i64 = 86_400;
@@ -201,6 +202,7 @@ fn render_adoption(r: &AdoptionReport, out: &mut dyn Write) -> Result<()> {
             writeln!(out, "  - {says}")?;
         }
     }
+    render_review(&r.review, out)?;
     writeln!(
         out,
         "\nOffers under replies this week ({}):",
@@ -221,6 +223,34 @@ fn render_adoption(r: &AdoptionReport, out: &mut dyn Write) -> Result<()> {
         out,
         "\nCounts only, read on this machine. Nothing was sent anywhere."
     )?;
+    Ok(())
+}
+
+/// The last 30 days by what became of each capability, with what the records cover.
+fn render_review(r: &Review, out: &mut dyn Write) -> Result<()> {
+    writeln!(out, "\nLast {} days, by what HQ can do:", r.days)?;
+    writeln!(
+        out,
+        "  Records cover {} of those days. Calls from your own chats: {}. By helpers and other agents, not counted: {}.",
+        r.coverage.recorded_days, r.coverage.owner_calls, r.coverage.other_calls
+    )?;
+    writeln!(
+        out,
+        "  Only what went through a chat is seen, not what you did on a screen or in a terminal."
+    )?;
+    for state in State::ALL {
+        let items: Vec<_> = r.items.iter().filter(|i| i.state == state).collect();
+        if items.is_empty() {
+            continue;
+        }
+        writeln!(out, "  {} ({}):", state.says(), items.len())?;
+        for item in items {
+            match &item.note {
+                Some(note) => writeln!(out, "    - {}: {note}", item.says)?,
+                None => writeln!(out, "    - {}", item.says)?,
+            }
+        }
+    }
     Ok(())
 }
 
@@ -310,6 +340,7 @@ mod tests {
         );
     }
     use hq_tools::capabilities::offers::{Detector, DetectorCount};
+    use hq_tools::capabilities::review::Item;
 
     #[test]
     fn the_adoption_page_names_capabilities_and_numbers_only() {
@@ -337,6 +368,19 @@ mod tests {
                 declined: 1,
                 muted: false,
             }],
+            review: Review {
+                days: 30,
+                coverage: Default::default(),
+                items: vec![Item {
+                    id: "build-deck".into(),
+                    says: "Build a deck as a PowerPoint file".into(),
+                    state: State::NotTried,
+                    blocker: None,
+                    note: Some("no suggestion in a chat ever names it".into()),
+                    days_used: 0,
+                    used_before: false,
+                }],
+            },
         };
         let mut out = Vec::new();
         render_adoption(&r, &mut out).unwrap();
@@ -351,7 +395,11 @@ mod tests {
         assert!(text.contains("both first figures are rough"));
         assert!(text.contains("Nothing was sent anywhere"));
         assert!(text.contains("- Keep a to-do list with due days: shown 2, yes 1, not now 1"));
+        assert!(text.contains(
+            "Not tried (1):\n    - Build a deck as a PowerPoint file: no suggestion in a chat ever names it"
+        ));
         let json = r.to_json();
+        assert_eq!(json["review"]["items"][0]["state"], "not_tried");
         assert_eq!(json["first_value"]["after_secs"], 300);
         assert_eq!(json["returned_week_four"], true);
     }

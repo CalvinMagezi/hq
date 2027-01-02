@@ -11,6 +11,7 @@ use hq_db::Database;
 use hq_db::offers::OfferStats;
 use hq_tools::capabilities::adoption::{AdoptionReport, report};
 use hq_tools::capabilities::offers::offer_says;
+use hq_tools::capabilities::review::{Review, State};
 use hq_tools::capabilities::{Install, catalog, resolve, used_tools};
 use tracing::info;
 
@@ -41,6 +42,46 @@ fn named(list: &[String]) -> String {
         .join("; ");
     if list.len() > MAX_NAMED {
         out.push_str(&format!("; and {} more", list.len() - MAX_NAMED));
+    }
+    out
+}
+
+/// The 45 of `2026-W45`.
+fn week_number(week: &str) -> usize {
+    week.rsplit_once('W')
+        .and_then(|(_, n)| n.parse().ok())
+        .unwrap_or(0)
+}
+
+/// `list` started `by` places further on, so a line that names only a few names others next week.
+fn turned(list: &[String], by: usize) -> Vec<String> {
+    let mut out = list.to_vec();
+    if !out.is_empty() {
+        let n = out.len();
+        out.rotate_left(by % n);
+    }
+    out
+}
+
+/// What the last 30 days say is worth a look: what was tried and failed, and what was used once.
+fn review_lines(review: &Review) -> String {
+    let mut out = String::new();
+    for (state, head) in [
+        (
+            State::Unsuccessful,
+            "Tried in the last 30 days, did not work",
+        ),
+        (State::OneDay, "Used on one day only in the last 30"),
+    ] {
+        let says: Vec<String> = review
+            .items
+            .iter()
+            .filter(|i| i.state == state)
+            .map(|i| i.says.clone())
+            .collect();
+        if !says.is_empty() {
+            out.push_str(&format!("{head}: {}.\n", named(&says)));
+        }
     }
     out
 }
@@ -89,8 +130,13 @@ pub fn digest_item(r: &AdoptionReport, week: &str) -> Option<ValueItem> {
         ));
     }
     if !r.never_used.is_empty() {
-        body.push_str(&format!("Never tried: {}.\n", named(&r.never_used)));
+        let from = week_number(week) * MAX_NAMED;
+        body.push_str(&format!(
+            "Never tried: {}.\n",
+            named(&turned(&r.never_used, from))
+        ));
     }
+    body.push_str(&review_lines(&r.review));
     if !r.unknown_use.is_empty() {
         body.push_str(&format!(
             "Cannot tell, from before HQ noted what each call did: {}.\n",
@@ -197,6 +243,7 @@ pub async fn run_adoption_digest(db: &Database, config: &HqConfig) -> Result<()>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hq_tools::capabilities::review::Item;
 
     fn used() -> AdoptionReport {
         AdoptionReport {
@@ -223,6 +270,7 @@ mod tests {
             }],
             unknown_use: vec!["Make a spreadsheet".into()],
             first_month_partial: false,
+            review: Review::default(),
         }
     }
 
@@ -289,6 +337,45 @@ mod tests {
         );
         assert!(item.body.contains("So far in its first four weeks"));
         assert!(item.body.contains("No offers were shown"));
+    }
+
+    #[test]
+    fn a_long_untried_list_names_other_things_the_next_week() {
+        let r = AdoptionReport {
+            never_used: (b'a'..=b'j').map(|c| (c as char).to_string()).collect(),
+            ..used()
+        };
+        let body = |week| digest_item(&r, week).unwrap().body;
+        assert!(body("2026-W45").contains("Never tried: a; b; c; d; and 6 more."));
+        assert!(body("2026-W46").contains("Never tried: e; f; g; h; and 6 more."));
+    }
+
+    #[test]
+    fn the_digest_names_what_failed_and_what_was_used_once() {
+        let item = |says: &str, state| Item {
+            id: says.into(),
+            says: says.into(),
+            state,
+            blocker: None,
+            note: None,
+            days_used: 0,
+            used_before: false,
+        };
+        let r = AdoptionReport {
+            review: Review {
+                items: vec![
+                    item("Fill a form", State::Unsuccessful),
+                    item("Build a deck", State::OneDay),
+                    item("Look it up", State::Repeated),
+                ],
+                ..Default::default()
+            },
+            ..used()
+        };
+        let body = digest_item(&r, "2026-W45").unwrap().body;
+        assert!(body.contains("Tried in the last 30 days, did not work: fill a form."));
+        assert!(body.contains("Used on one day only in the last 30: build a deck."));
+        assert!(!body.contains("look it up"), "{body}");
     }
 
     #[test]

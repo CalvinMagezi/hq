@@ -14,6 +14,7 @@ use hq_db::adoption::{
 use hq_db::offers::OfferStats;
 use rusqlite::Connection;
 
+use super::review::{self, Review};
 use super::usage::{self, Recorded};
 use super::{Offer, Use};
 
@@ -51,6 +52,8 @@ pub struct AdoptionReport {
     pub returned_week_four: Option<bool>,
     /// Offers under replies in the last 7 days, per kind: shown, accepted, declined, muted.
     pub offers_this_week: Vec<OfferStats>,
+    /// The last 30 days, capability by capability.
+    pub review: Review,
 }
 
 impl AdoptionReport {
@@ -74,6 +77,7 @@ impl AdoptionReport {
             "active_days_7": self.active_days_7,
             "active_days_28": self.active_days_28,
             "returned_week_four": self.returned_week_four,
+            "review": self.review.to_json(),
             "offers_this_week": self.offers_this_week.iter().map(|o| serde_json::json!({
                 "offer": o.offer, "shown": o.shown, "accepted": o.accepted,
                 "declined": o.declined, "muted": o.muted,
@@ -162,6 +166,7 @@ pub fn report(conn: &Connection, now: i64, offers: &[Offer]) -> Result<AdoptionR
         active_days_7: active_days(&messages, now, 7),
         active_days_28: active_days(&messages, now, 28),
         returned_week_four,
+        review: review::review(conn, now, offers)?,
     })
 }
 
