@@ -13,6 +13,7 @@ pub mod r#loop;
 mod meter;
 mod read_script;
 mod repeats;
+mod routes;
 pub mod routing;
 mod run_steps;
 pub(crate) mod second_route;
@@ -315,6 +316,8 @@ pub struct AgentSession {
     /// Files made while the current message is worked on, so finishing one is not counted as
     /// editing a document (`hq_tools::capabilities::operation`).
     pub(super) turn_work: hq_tools::capabilities::operation::TurnWork,
+    /// How each tool reached the model, for the call records (see `routes.rs`).
+    routes: std::sync::Mutex<routes::Routes>,
     pub last_resolved_model: Option<String>,
     /// The backend that answered the current turn's last model call, which may be a fallback.
     /// Attested to tools (`hq_advise` asks a different model family than this one).
@@ -427,6 +430,7 @@ impl AgentSession {
             last_hinted: Vec::new(),
             ready_hint: Default::default(),
             turn_work: Default::default(),
+            routes: Default::default(),
             last_resolved_model: None,
             turn_backend: String::new(),
             session_id: uuid::Uuid::new_v4().to_string(),

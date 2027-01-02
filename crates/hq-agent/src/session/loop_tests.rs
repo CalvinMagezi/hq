@@ -3346,6 +3346,212 @@ async fn a_backend_that_runs_no_tools_of_ours_is_not_told_to_search() {
     assert_eq!(counts.hints_shown, 0, "{counts:?}");
 }
 
+/// A tool that ends the way it is told to, for the call records.
+struct EndsTool {
+    name: &'static str,
+    hint: &'static str,
+    ends: Ends,
+}
+
+#[derive(Clone, Copy)]
+enum Ends {
+    Well,
+    WithError,
+    WithRefusal,
+    /// Changes something, so a session with nobody to ask may not run it.
+    Writing,
+    Never,
+}
+
+#[async_trait]
+impl crate::tools::AgentTool for EndsTool {
+    fn name(&self) -> &str {
+        self.name
+    }
+
+    fn description(&self) -> &str {
+        self.hint
+    }
+
+    fn parameters(&self) -> serde_json::Value {
+        serde_json::json!({"type": "object"})
+    }
+
+    fn is_read_only(&self) -> bool {
+        !matches!(self.ends, Ends::Writing)
+    }
+
+    async fn execute(&self, _id: &str, _args: serde_json::Value) -> anyhow::Result<ToolResult> {
+        match self.ends {
+            Ends::WithError => anyhow::bail!("Example error"),
+            Ends::WithRefusal => return Err(hq_core::refusal::Refused::error("Example no")),
+            Ends::Never => std::future::pending::<()>().await,
+            Ends::Well | Ends::Writing => {}
+        }
+        Ok(ToolResult {
+            content: vec![ToolResultContent {
+                r#type: "text".to_string(),
+                text: "ok".to_string(),
+            }],
+            details: None,
+            context_modifier: None,
+        })
+    }
+}
+
+/// A session with the tool list held still, where only the `loaded_` tools are in it.
+fn routes_session(replies: Vec<BufferedReply>) -> (AgentSession, Arc<hq_db::Database>) {
+    let tools: Vec<Box<dyn crate::tools::AgentTool>> = [
+        ("email_send", "Send an email", Ends::Well),
+        (
+            "calendar_event_create",
+            "Add an event to the calendar",
+            Ends::Well,
+        ),
+        ("web_fetch", "Fetch a web page", Ends::Well),
+        ("loaded_ok", "Example", Ends::Well),
+        ("loaded_error", "Example", Ends::WithError),
+        ("loaded_refusal", "Example", Ends::WithRefusal),
+        ("loaded_write", "Example", Ends::Writing),
+        ("loaded_slow", "Example", Ends::Never),
+    ]
+    .into_iter()
+    .map(|(name, hint, ends)| {
+        Box::new(EndsTool { name, hint, ends }) as Box<dyn crate::tools::AgentTool>
+    })
+    .collect();
+    let mut registry = crate::governance::ToolGuardian::new(
+        vec![std::env::current_dir().unwrap()],
+        SecurityProfile::Guarded,
+        hq_core::types::PermissionMode::DontAsk,
+    )
+    .build_registry(tools, crate::governance::LiveUserTurn::unattended());
+    registry.keep_eager_only(
+        [
+            "loaded_ok",
+            "loaded_error",
+            "loaded_refusal",
+            "loaded_write",
+            "loaded_slow",
+        ]
+        .map(String::from)
+        .to_vec(),
+    );
+    let config = SessionConfig {
+        max_retries: 0,
+        max_duration_secs: None,
+        ..SessionConfig::default()
+    };
+    let provider = Arc::new(MockProvider::new(replies, vec![]));
+    let mut agent = AgentSession::new(provider, registry, config);
+    let db = Arc::new(hq_db::Database::open_memory().unwrap());
+    agent.set_telemetry_db(db.clone());
+    agent.set_stable_tools(true);
+    (agent, db)
+}
+
+/// (tool, route, outcome) of every recorded call, once `n` of them have landed.
+async fn call_routes(db: &Arc<hq_db::Database>, n: usize) -> Vec<(String, String, String)> {
+    let mut rows = Vec::new();
+    for _ in 0..750 {
+        rows = db
+            .with_conn(|c| {
+                let mut stmt = c.prepare(
+                    "SELECT tool_name, route, outcome FROM tool_call_routes ORDER BY tool_name",
+                )?;
+                let rows = stmt
+                    .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok(rows)
+            })
+            .unwrap();
+        if rows.len() >= n {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    rows
+}
+
+#[tokio::test]
+async fn every_call_records_how_the_tool_was_come_to_and_how_it_ended() {
+    let step = |name: &str, arguments: serde_json::Value| BufferedReply::ToolCall {
+        id: format!("call-{name}-{}", arguments["name"].as_str().unwrap_or("")),
+        name: name.to_string(),
+        arguments,
+    };
+    let run = |tool: &str| step("call_tool", serde_json::json!({"name": tool, "args": {}}));
+    let (mut agent, db) = routes_session(vec![
+        run("email_send"),
+        step("tool_search", serde_json::json!({"query": "calendar"})),
+        run("calendar_event_create"),
+        run("web_fetch"),
+        step("loaded_ok", serde_json::json!({})),
+        step("loaded_error", serde_json::json!({})),
+        step("loaded_refusal", serde_json::json!({})),
+        step("loaded_write", serde_json::json!({})),
+        BufferedReply::Complete("done".to_string()),
+    ]);
+
+    agent.prompt("send an email to the landlord").await.unwrap();
+
+    let expected = [
+        ("calendar_event_create", "searched", "ok"),
+        ("email_send", "ready", "ok"),
+        ("loaded_error", "loaded", "failed"),
+        ("loaded_ok", "loaded", "ok"),
+        ("loaded_refusal", "loaded", "refused"),
+        ("loaded_write", "loaded", "not_done"),
+        ("web_fetch", "unknown", "ok"),
+    ]
+    .map(|(t, r, o)| (t.to_string(), r.to_string(), o.to_string()));
+    assert_eq!(call_routes(&db, expected.len()).await, expected);
+    // Written off the turn's path like the other counters, so wait for it.
+    let mut sent = 0i64;
+    for _ in 0..750 {
+        sent = db
+            .with_conn(|c| {
+                Ok(c.query_row(
+                    "SELECT COALESCE(SUM(bytes), 0) FROM tool_routing_events
+                      WHERE kind = 'schema_sent'",
+                    [],
+                    |r| r.get(0),
+                )?)
+            })
+            .unwrap();
+        if sent > 0 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert!(sent > 0, "the schema that went ahead is counted");
+}
+
+#[tokio::test]
+async fn a_call_that_stop_drops_is_recorded_as_cancelled() {
+    let (mut agent, db) = routes_session(vec![BufferedReply::ToolCall {
+        id: "call-slow".to_string(),
+        name: "loaded_slow".to_string(),
+        arguments: serde_json::json!({}),
+    }]);
+    let cancel = agent.cancel.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        cancel.store(true, Ordering::Relaxed);
+    });
+
+    agent.prompt("wait for it").await.unwrap();
+
+    assert_eq!(
+        call_routes(&db, 1).await,
+        [(
+            "loaded_slow".to_string(),
+            "loaded".to_string(),
+            "cancelled".to_string()
+        )]
+    );
+}
+
 #[tokio::test]
 async fn ordinary_talk_gets_no_hint_and_no_extra_message() {
     let (mut agent, provider, db) =

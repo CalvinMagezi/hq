@@ -150,7 +150,8 @@ impl ToolRegistry {
         }
     }
 
-    fn is_deferred(&self, name: &str) -> bool {
+    /// Whether `name`'s schema is left out of the tool list until something loads it.
+    pub(crate) fn is_deferred(&self, name: &str) -> bool {
         self.eager.as_ref().is_some_and(|e| !e.contains(name))
     }
 
