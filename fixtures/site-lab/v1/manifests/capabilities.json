@@ -1,0 +1,19 @@
+{
+  "depends_on": [
+    "schemas/capability-core.schema.json"
+  ],
+  "files": [
+    {
+      "digest": "sha256:d7db56e0076f53262c40f7a630a2063ac7209e0d54233970e7026082c7e7782f",
+      "path": "site/capabilities.json",
+      "size": 468
+    }
+  ],
+  "manifest": "capabilities",
+  "producer": "fixtures/site-lab/v1",
+  "schema": "site.manifest.v1",
+  "schema_version": "hq.capability.v1",
+  "scope": {
+    "site_id": "lab-01"
+  }
+}

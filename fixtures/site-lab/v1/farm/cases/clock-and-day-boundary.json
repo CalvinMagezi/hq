@@ -1,0 +1,83 @@
+{
+  "case": "clock-and-day-boundary",
+  "description": "22:30 UTC belongs to the next day in the register's report time zone. A correction from a device with a wrong, earlier clock still applies.",
+  "register": {
+    "site_id": "lab-01",
+    "register_id": "register-demo",
+    "report_timezone": "Africa/Kampala",
+    "one_total_per_session": true,
+    "max_clock_skew_seconds": 300,
+    "writer_epoch": 1,
+    "removed_operators": [],
+    "expected_sessions": [
+      {
+        "day": "2030-03-02",
+        "session_id": "s-0302-night"
+      }
+    ]
+  },
+  "as_of": "2030-03-10T00:00:00+00:00",
+  "by_hand": {
+    "2030-03-02": {
+      "complete": true,
+      "confirmed_total_ml": 4300
+    }
+  },
+  "deliveries": [
+    {
+      "received_at": "2030-03-02T01:35:00+03:00",
+      "record": {
+        "schema": "site.milk.v1",
+        "site_id": "lab-01",
+        "register_id": "register-demo",
+        "event_id": "ev-0501",
+        "source_device": "node-a",
+        "source_seq": 1,
+        "observed_at": "2030-03-01T22:30:00+00:00",
+        "recorded_at": "2030-03-01T22:30:00+00:00",
+        "session_id": "s-0302-night",
+        "quantity_ml": 4000,
+        "operator_ref": "op-test",
+        "corrects": null,
+        "evidence_refs": []
+      }
+    },
+    {
+      "received_at": "2030-03-02T02:00:00+03:00",
+      "record": {
+        "schema": "site.milk.v1",
+        "site_id": "lab-01",
+        "register_id": "register-demo",
+        "event_id": "ev-0502",
+        "source_device": "node-a",
+        "source_seq": 2,
+        "observed_at": "2030-02-01T00:00:00+03:00",
+        "recorded_at": "2030-02-01T00:00:00+03:00",
+        "session_id": "s-0302-night",
+        "quantity_ml": 4200,
+        "operator_ref": "op-test",
+        "corrects": "ev-0501",
+        "evidence_refs": [],
+        "reason": "device clock was reset"
+      }
+    },
+    {
+      "received_at": "2030-03-02T02:05:00+03:00",
+      "record": {
+        "schema": "site.milk.v1",
+        "site_id": "lab-01",
+        "register_id": "register-demo",
+        "event_id": "ev-0503",
+        "source_device": "node-c",
+        "source_seq": 3,
+        "observed_at": "2030-03-02T09:00:00+03:00",
+        "recorded_at": "2030-03-02T09:30:00+03:00",
+        "session_id": "s-0302-extra",
+        "quantity_ml": 100,
+        "operator_ref": "op-test",
+        "corrects": null,
+        "evidence_refs": []
+      }
+    }
+  ]
+}

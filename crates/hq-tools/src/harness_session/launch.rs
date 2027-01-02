@@ -1,4 +1,5 @@
 use super::category::{Purpose, purpose_for};
+use super::start_claim;
 use super::*;
 use crate::agent_host::{McpAccess, prompt_note};
 use hq_db::session_policies;
@@ -1277,6 +1278,7 @@ pub(crate) async fn spawn_on_as(
     let policy = policy::choose(db, req.policy, purpose, parent)?;
     // Where it writes, settled before anything is launched: its own worktree, or a check that
     // no other writer works in the same paths of this folder.
+    let mut writing = None;
     let worktree = match &req.worktree {
         Some(base) => {
             let (h, f, id, b) = (
@@ -1302,6 +1304,15 @@ pub(crate) async fn spawn_on_as(
             Some((made, base.clone()))
         }
         None if purpose == Purpose::Code => {
+            // Held until where this one writes is recorded, so a second writer started at the
+            // same moment sees it.
+            let me = start_claim::Holder {
+                session: session_id.clone(),
+                host: host.name().to_string(),
+                owns: req.owns.to_vec(),
+            };
+            let wait = host.launch_bound() + start_claim::WAIT_MARGIN;
+            writing = Some(start_claim::writer(db, &folder, parent, &me, wait).await?);
             let (d, h, f) = (db.clone(), host.clone(), folder.clone());
             let (p, o) = (parent.map(str::to_string), req.owns.to_vec());
             agent_host::blocking(move || checkout::check_writers(&d, &h, &f, p.as_deref(), &o))
@@ -1378,6 +1389,7 @@ pub(crate) async fn spawn_on_as(
         req.owns,
         head.as_deref(),
     );
+    drop(writing);
     if let Some((w, base)) = worktree_ref {
         report["worktree"] = checkout::describe(w, base);
     }

@@ -52,6 +52,7 @@ post /api/memory/{id}/edit
 post /api/memory/{id}/forget
 post /api/memory/{id}/not-useful
 post /api/memory/{id}/pin
+delete /api/follow-upstream
 delete /api/note
 put /api/note
 post /api/note/create

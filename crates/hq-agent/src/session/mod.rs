@@ -4,6 +4,7 @@
 //! compaction when the context window fills up.
 
 mod catalog;
+mod compaction_memo;
 pub mod context;
 mod credits;
 mod drop_output;
@@ -273,6 +274,9 @@ pub struct AgentSession {
     pub(super) precomputed: Arc<Mutex<Option<PrecomputedSummary>>>,
     /// Bumped by every compaction, so a background summary of an older layout is not applied.
     pub(super) compaction_generation: u64,
+    /// Set when the messages start from a chat's saved history, so a summary of it is kept for
+    /// that chat's next message.
+    chat_memo: Option<compaction_memo::ChatMemo>,
     pub(super) preemptive_handle: Option<tokio::task::JoinHandle<()>>,
     pub(super) post_turn_callback: Option<PostTurnCallback>,
     /// Context gathered for this turn only (recent memories, matching concept pages), sent as
@@ -404,6 +408,7 @@ impl AgentSession {
             tool_count,
             precomputed: Arc::new(Mutex::new(None)),
             compaction_generation: 0,
+            chat_memo: None,
             preemptive_handle: None,
             post_turn_callback: None,
             turn_context: None,

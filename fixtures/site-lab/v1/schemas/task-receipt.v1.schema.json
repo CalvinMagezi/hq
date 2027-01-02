@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "site.task_receipt.v1: what a task's writer receives",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "type",
+    "task_id"
+  ],
+  "properties": {
+    "schema": {
+      "const": "site.task_receipt.v1"
+    },
+    "type": {
+      "enum": [
+        "claim",
+        "result",
+        "cancel"
+      ]
+    },
+    "task_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9.-]*$"
+    },
+    "node_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9.-]*$"
+    },
+    "fencing_token": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "idempotency_key": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9.-]*$"
+    },
+    "artifact_digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    }
+  },
+  "if": {
+    "required": [
+      "type"
+    ],
+    "properties": {
+      "type": {
+        "const": "result"
+      }
+    }
+  },
+  "then": {
+    "required": [
+      "node_id",
+      "fencing_token",
+      "idempotency_key",
+      "artifact_digest"
+    ]
+  }
+}

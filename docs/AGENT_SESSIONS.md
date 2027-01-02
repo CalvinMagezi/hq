@@ -751,8 +751,22 @@ agent never started) the call errors, the unused thread is archived, no session 
 and the task stays so a retry reuses it. If the agent stops at a startup dialog instead, the
 session stays registered and the task is set to `blocked` with a comment saying so (the comment
 does not quote the pane, which is untrusted); the next instruction sent to the session moves it
-back to `in_progress`. The check and the launch share one process-wide lock; two separate `hq`
-processes sharing a database could still both start a session.
+back to `in_progress`.
+
+Handoffs of different tasks start side by side. Starts of one task take turns, in one `hq`
+process or several sharing the database: a second call waits for the first and then reports its
+session. The turn is a row in `start_claims`, renewed while the start runs, and no database
+transaction is held while a computer is asked anything.
+
+A start can be cut off between the computer starting the agent and HQ recording it (the link
+drops, or the `hq` process dies). HQ chose the session id beforehand, so the next call for that
+task asks that computer first. An unrecorded agent found there is closed and a fresh one starts.
+A computer that cannot be reached gets the call refused, with nothing started anywhere, until it
+answers. A computer removed from HQ is no longer asked.
+
+Two coding sessions started at the same moment in one folder are checked one after the other, so
+the second is refused just as if the first had been running for a while. The caps on sessions
+started over MCP or by `hq_ask` count starts that are still under way.
 
 ### Launch bounds, preflight and disconnects
 
@@ -784,7 +798,7 @@ second transport limit, with an orphan pane behind it. Now:
   retried while the first is still waiting) is refused with "already in progress".
 - **Disconnects.** `work_intake` and every launch (spawn, resume) run on their own
   task, so a client that drops the connection cannot skip the cleanup or leave a thread, a
-  workspace or the process-wide lock behind. The bound above is what makes a real error likely
+  workspace or a claim behind. The bound above is what makes a real error likely
   to arrive before the client gives up. The one launch step that can still outlast the limit
   is accepting a vouched trust dialog (Antigravity), which waits up to 120 seconds.
 

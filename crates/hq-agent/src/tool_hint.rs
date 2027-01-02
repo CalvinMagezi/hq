@@ -53,6 +53,13 @@ fn meaningful_words(message: &str) -> String {
         .join(" ")
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many times this thread has ranked a message, so a test can see that one message is
+    /// ranked once.
+    pub(crate) static RANKINGS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// The deferred tools worth naming for `message`, best first, at most [`MAX_HINTED`]. Empty when
 /// nothing clearly fits, which is most turns. `loaded` is the tools the model already has: they
 /// are never named, and a deferred one that fits no better than the best of them is left out.
@@ -64,6 +71,8 @@ pub fn likely_tools(
     if deferred.is_empty() {
         return Vec::new();
     }
+    #[cfg(test)]
+    RANKINGS.set(RANKINGS.get() + 1);
     let text = meaningful_words(&message.chars().take(MESSAGE_CHARS).collect::<String>());
     let docs: Vec<RankDoc<'_>> = deferred
         .iter()
@@ -99,19 +108,26 @@ pub fn likely_tools(
         .collect()
 }
 
-/// The line for the turn context, or `None` when no tool clearly fits.
-pub(crate) fn hint_line(
-    message: &str,
-    deferred: &[(String, String)],
-    loaded: &[(String, String)],
-) -> Option<String> {
-    let names = likely_tools(message, deferred, loaded);
-    (!names.is_empty()).then(|| {
+/// The lines for the turn context, from the names [`likely_tools`] returned, or `None` when there
+/// are none. `ready` is what the model needs to run the first name straight away. That name is
+/// then left out of the "search to load" line, so no tool is told both ways.
+pub(crate) fn hint_lines(names: &[String], ready: Option<&str>) -> Option<String> {
+    let to_search = &names[usize::from(ready.is_some()).min(names.len())..];
+    let search = (!to_search.is_empty()).then(|| {
+        let lead = match ready {
+            Some(_) => "Others that may fit",
+            None => "Tools that may fit this message",
+        };
         format!(
-            "Tools that may fit this message (not loaded yet; call tool_search to load): {}",
-            names.join(", ")
+            "{lead} (not loaded yet; call tool_search to load): {}",
+            to_search.join(", ")
         )
-    })
+    });
+    match (ready, search) {
+        (Some(ready), Some(search)) => Some(format!("{ready}\n{search}")),
+        (Some(ready), None) => Some(ready.to_string()),
+        (None, search) => search,
+    }
 }
 
 #[cfg(test)]
@@ -206,19 +222,48 @@ mod tests {
 
     #[test]
     fn the_line_is_built_from_the_message_and_the_catalogue_alone() {
-        let line = hint_line("remind me to call mum tomorrow", &catalog(), &[]).unwrap();
+        let line = hint_lines(&names("remind me to call mum tomorrow"), None).unwrap();
         assert!(line.contains("tool_search"), "{line}");
         assert!(line.ends_with("task_create"), "{line}");
-        assert_eq!(hint_line("thanks!", &catalog(), &[]), None);
+        assert_eq!(hint_lines(&names("thanks!"), None), None);
         assert_eq!(
-            hint_line("send an email", &[], &[]),
-            None,
+            likely_tools("send an email", &[], &[]),
+            Vec::<String>::new(),
             "nothing deferred, nothing to hint"
         );
-        // Same inputs, same line: nothing else is read.
+        // Same inputs, same names: nothing else is read.
         assert_eq!(
-            hint_line("send an email to Anna", &catalog(), &[]),
-            hint_line("send an email to Anna", &catalog(), &[])
+            names("send an email to Anna"),
+            names("send an email to Anna")
+        );
+    }
+
+    #[test]
+    fn a_ready_tool_is_never_also_listed_as_one_to_search_for() {
+        let named = |list: &[&str]| list.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        let ready = "No search needed for `email_send`.";
+
+        assert_eq!(hint_lines(&[], None), None);
+        assert_eq!(
+            hint_lines(&named(&["email_send"]), Some(ready)).as_deref(),
+            Some(ready),
+            "one ready tool: no line that says to search"
+        );
+        assert_eq!(
+            hint_lines(
+                &named(&["email_send", "email_search", "share_file"]),
+                Some(ready)
+            )
+            .unwrap(),
+            format!(
+                "{ready}\nOthers that may fit (not loaded yet; call tool_search to load): \
+                 email_search, share_file"
+            )
+        );
+        assert_eq!(
+            hint_lines(&named(&["email_send", "share_file"]), None).unwrap(),
+            "Tools that may fit this message (not loaded yet; call tool_search to load): \
+             email_send, share_file"
         );
     }
 
