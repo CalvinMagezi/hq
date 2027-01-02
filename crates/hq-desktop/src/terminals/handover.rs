@@ -425,6 +425,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn claude_continues_and_keeps_only_the_flags_that_decide_what_it_may_do() {
         let c = resume_command(
@@ -508,6 +509,7 @@ mod tests {
         assert_eq!(quoted(Path::new("/a/b\nc")), None);
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_plan_is_kept_privately_and_goes_stale() {
         let dir = tempfile::tempdir().unwrap();
@@ -521,6 +523,7 @@ mod tests {
         assert_eq!(load_plan(dir.path()), Some(r));
         #[cfg(unix)]
         {
+            #[cfg(unix)]
             use std::os::unix::fs::PermissionsExt;
             let mode = std::fs::metadata(plan_path(dir.path()))
                 .unwrap()

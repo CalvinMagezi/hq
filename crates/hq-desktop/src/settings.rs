@@ -315,6 +315,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn the_file_is_owner_only() {
+        #[cfg(unix)]
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         Settings::default().save(dir.path()).unwrap();

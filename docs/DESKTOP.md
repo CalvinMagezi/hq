@@ -77,7 +77,7 @@ Puppeteer, e2e or Ekyuma, says plainly that this is a guess from words and not a
 running (your phone's link and your shells stay up); the Dock icon brings the window back.
 On the first start after the rename, Claude Desktop entries that point at the old `HQ.app` path are
 rewritten to the new one (a dated `.bak` copy is kept) and the Helpers tab says which.
-Windows and Linux are not built yet.
+Windows is covered in its own section below. Linux is not built.
 
 Nothing starts by itself. Opening the app starts no host, opens no network port and writes
 nothing but its own folder (`~/.hq/desktop`). The host starts when you press Start (or when you turned on "Start the
@@ -494,6 +494,27 @@ built `hq` binary, so it is opt-in:
 cargo build -p hq-cli
 HQ_BRIDGE_BIN=target/debug/hq cargo test -p hq-desktop --test cli_join -- --ignored
 ```
+
+## Windows
+
+Status: in progress. The Windows build does not compile yet. The `Desktop app` workflow's
+`windows-logic` job (clippy and tests for `hq-desktop`) and `windows-app` job (the shell, with a zip
+and its SHA-256 as an artifact) are the checks. A failing compile step writes its compiler messages
+as annotations and to the job summary, so they can be read on the run page.
+
+| Part | On Windows |
+|---|---|
+| Free disk figure | Shown as not known |
+| Which `hq` program the app runs | Refused unless it sits in Program Files or your own profile (no mode bits to read; the check is by folder). Any other folder is refused |
+| Helpers' versions | Not read: there is no sandbox to run a program in on Windows, so the version stays unknown. Programs are looked up with `.exe` |
+| Terminal host | Refused with a message; the terminals need Mac or Linux for now. HQ itself runs in WSL2 (`docs/WINDOWS.md`) |
+| Opening a sign-in page | Through the system's URL handler, with no shell; only `https` addresses on the helper's own site |
+| Copying a sign-in link | Through `clip.exe` |
+| Updates | Not on Windows. Update code is Unix-only (`hq-update`); the Windows installer is the way to update (`docs/WINDOWS.md`) |
+| Keeping the computer awake, wake on charger | Mac only |
+| Pairing and the window | Not checked yet on Windows |
+
+The app is unsigned. The icon is a placeholder made from the 128 pixel PNG.
 
 ## Signing and the DMG
 

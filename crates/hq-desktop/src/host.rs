@@ -931,6 +931,7 @@ pub(crate) fn tests_support_unused_port() -> u16 {
 
 #[cfg(all(test, unix))]
 mod tests {
+    #[cfg(unix)]
     #[test]
     fn a_helper_started_from_the_dock_can_find_tools_under_home() {
         let home = Path::new("/home/user");
@@ -1010,6 +1011,7 @@ mod tests {
             .port()
     }
 
+    #[cfg(unix)]
     fn spec(dir: &Path, script: &str, health_port: u16) -> HostSpec {
         HostSpec {
             program: "/bin/sh".into(),
@@ -1089,6 +1091,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn an_agent_host_is_up_while_its_socket_accepts() {
         let dir = tempfile::tempdir().unwrap();
@@ -1104,6 +1107,7 @@ mod tests {
         assert!(host_answers(&probe).await);
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_socket_host_this_app_did_not_start_is_reported_and_never_stopped() {
         let dir = tempfile::tempdir().unwrap();
@@ -1117,6 +1121,7 @@ mod tests {
         assert!(matches!(host.stop().await, Err(HostError::NotOurs)));
     }
 
+    #[cfg(unix)]
     fn alive(pid: i32) -> bool {
         // SAFETY: signal 0 only checks that the process exists.
         unsafe { libc::kill(pid, 0) == 0 }
@@ -1144,6 +1149,7 @@ mod tests {
         assert_send(&host.stop());
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn start_runs_the_child_and_stop_ends_its_whole_group() {
         let dir = tempfile::tempdir().unwrap();
@@ -1180,6 +1186,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn stop_kills_group_members_that_ignore_the_polite_signal() {
         let dir = tempfile::tempdir().unwrap();
@@ -1210,6 +1217,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn stop_reaches_group_members_after_a_status_poll_reaped_the_leader() {
         let dir = tempfile::tempdir().unwrap();
@@ -1238,6 +1246,7 @@ mod tests {
         assert!(gone(orphan).await, "a group member outlived the stop");
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn stop_kills_a_host_that_ignores_the_polite_signal() {
         let dir = tempfile::tempdir().unwrap();
@@ -1253,6 +1262,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn nothing_starts_after_the_final_stop() {
         let dir = tempfile::tempdir().unwrap();
@@ -1262,6 +1272,7 @@ mod tests {
         assert_eq!(host.status().await, HostStatus::Stopped);
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn two_starts_at_once_make_one_host() {
         let dir = tempfile::tempdir().unwrap();
@@ -1275,6 +1286,7 @@ mod tests {
         host.stop().await.unwrap();
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_host_this_app_did_not_start_is_reported_and_never_stopped() {
         let dir = tempfile::tempdir().unwrap();
@@ -1305,6 +1317,7 @@ mod tests {
         assert_eq!(host.stop().await.unwrap(), HostStatus::Stopped);
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_child_that_does_not_answer_yet_is_starting() {
         let dir = tempfile::tempdir().unwrap();
@@ -1316,6 +1329,7 @@ mod tests {
         assert_eq!(host.stop().await.unwrap(), HostStatus::Stopped);
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn starting_twice_keeps_one_child() {
         let dir = tempfile::tempdir().unwrap();
@@ -1330,8 +1344,10 @@ mod tests {
         host.stop().await.unwrap();
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn the_log_is_owner_only() {
+        #[cfg(unix)]
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let s = spec(dir.path(), "echo hello", free_port());
@@ -1345,7 +1361,9 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     fn script(path: &Path, body: &str) -> PathBuf {
+        #[cfg(unix)]
         use std::os::unix::fs::PermissionsExt;
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
@@ -1353,6 +1371,7 @@ mod tests {
         path.to_path_buf()
     }
 
+    #[cfg(unix)]
     #[test]
     fn only_a_program_that_says_it_is_hq_counts() {
         let root = tempfile::tempdir().unwrap();
@@ -1367,6 +1386,7 @@ mod tests {
         assert!(locate_hq(Some(&other), &candidates).is_err());
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_program_that_hangs_is_passed_over_in_time() {
         let root = tempfile::tempdir().unwrap();
@@ -1376,6 +1396,7 @@ mod tests {
         assert!(started.elapsed() < VERSION_TIMEOUT + Duration::from_secs(2));
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_login_shell_path_is_read_between_markers() {
         let root = tempfile::tempdir().unwrap();
@@ -1402,6 +1423,7 @@ mod tests {
         assert_eq!(login_shell_path(&broken), None);
     }
 
+    #[cfg(unix)]
     #[test]
     fn hq_is_found_in_order_and_a_wrong_configured_path_is_not_replaced() {
         let make = |dir: &Path| script(&dir.join("hq"), "echo 'hq 0.9.1 (abcdef0)'");
@@ -1443,6 +1465,7 @@ mod tests {
         assert!(is_stalled(Duration::from_secs(100), floor, Some(50)));
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_start_that_never_gets_past_a_step_is_reported_stalled_and_one_that_moves_is_not() {
         let dir = tempfile::tempdir().unwrap();

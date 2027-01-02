@@ -39,12 +39,59 @@ pub struct Picked {
 
 /// Whether anyone but the owner could swap this path for another program: the path or any
 /// folder above it (as written, and as it resolves) is writable by everyone.
+#[cfg(unix)]
 pub(crate) fn world_writable(path: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
     // A sticky shared folder such as /tmp still lets anyone add a file, so it counts.
     let open = |p: &Path| std::fs::metadata(p).is_ok_and(|m| m.permissions().mode() & 0o002 != 0);
     let walk = |start: &Path| start.ancestors().any(open);
     walk(path) || std::fs::canonicalize(path).is_ok_and(|real| walk(&real))
+}
+
+/// Windows has no mode bits to read, so the check is the folder instead: a program counts as
+/// owner-only only where this user's account or an administrator can write by default (the
+/// Program Files folders and the user's own profile). Anything else is refused. This is coarser
+/// than reading the ACLs, on purpose: a folder an administrator opened up is refused too.
+#[cfg(windows)]
+pub(crate) fn world_writable(path: &Path) -> bool {
+    !within_owner_roots(path, &windows_owner_roots())
+}
+
+#[cfg(windows)]
+fn windows_owner_roots() -> Vec<PathBuf> {
+    [
+        "ProgramFiles",
+        "ProgramW6432",
+        "ProgramFiles(x86)",
+        "USERPROFILE",
+    ]
+    .iter()
+    .filter_map(std::env::var_os)
+    .map(PathBuf::from)
+    .collect()
+}
+
+/// Whether `path`, once its links are followed, sits inside one of `roots`. A path that does not
+/// exist yet is resolved through its nearest existing folder, and a root that cannot be resolved
+/// counts for nothing, so the answer is no whenever it is not sure.
+#[cfg(any(windows, test))]
+pub(crate) fn within_owner_roots(path: &Path, roots: &[PathBuf]) -> bool {
+    let Some(real) = resolved(path) else {
+        return false;
+    };
+    roots
+        .iter()
+        .filter_map(|root| std::fs::canonicalize(root).ok())
+        .any(|root| real.starts_with(root))
+}
+
+#[cfg(any(windows, test))]
+/// `path` with its nearest existing folder resolved (links followed), then the rest appended.
+fn resolved(path: &Path) -> Option<PathBuf> {
+    path.ancestors().find_map(|ancestor| {
+        let real = std::fs::canonicalize(ancestor).ok()?;
+        Some(real.join(path.strip_prefix(ancestor).ok()?))
+    })
 }
 
 /// Checks the pick: it must sit where only its owner can change it, and answer `hq --version`.
@@ -75,7 +122,7 @@ pub fn check_program_within(path: &Path, limit: Duration) -> Result<Picked, Refu
 
 /// A folder for a test that no other user can write to, nor any folder above it. The system's
 /// temp folder will not do on Linux: `/tmp` is writable by everyone, so the chooser refuses it.
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) fn private_test_dir() -> tempfile::TempDir {
     use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::Builder::new()
@@ -87,10 +134,47 @@ pub(crate) fn private_test_dir() -> tempfile::TempDir {
 }
 
 #[cfg(test)]
+mod owner_roots_tests {
+    use super::*;
+
+    #[test]
+    fn a_path_is_owner_only_only_inside_an_owner_root() {
+        let root = tempfile::tempdir().unwrap();
+        let inside = root.path().join("bin").join("hq");
+        std::fs::create_dir_all(inside.parent().unwrap()).unwrap();
+        std::fs::write(&inside, b"x").unwrap();
+        let roots = vec![root.path().to_path_buf()];
+        assert!(within_owner_roots(&inside, &roots));
+        assert!(within_owner_roots(
+            &root.path().join("not-yet").join("hq"),
+            &roots
+        ));
+        let other = tempfile::tempdir().unwrap();
+        assert!(!within_owner_roots(&other.path().join("hq"), &roots));
+    }
+
+    #[test]
+    fn a_root_that_does_not_exist_opens_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let roots = vec![dir.path().join("missing-root")];
+        assert!(!within_owner_roots(&dir.path().join("hq"), &roots));
+        assert!(!within_owner_roots(Path::new("relative/hq"), &roots));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_program_in_the_public_folder_is_refused_on_windows() {
+        let public = Path::new(r"C:\Users\Public\hq.exe");
+        assert_eq!(check_program(public), Err(Refusal::Refused));
+    }
+}
+
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
 
+    #[cfg(unix)]
     fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
         let path = dir.join(name);
         std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();

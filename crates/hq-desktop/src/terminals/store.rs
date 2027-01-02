@@ -81,6 +81,7 @@ mod tests {
         assert!(load(&path_in(dir.path())).spaces.is_empty());
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_saved_layout_comes_back_and_the_file_is_owner_only() {
         let dir = tempfile::tempdir().unwrap();
@@ -95,6 +96,7 @@ mod tests {
         assert_eq!(back.spaces[0].folder, Path::new("/work/one"));
         #[cfg(unix)]
         {
+            #[cfg(unix)]
             use std::os::unix::fs::PermissionsExt;
             let mode = fs::metadata(&path).unwrap().permissions().mode();
             assert_eq!(mode & 0o777, 0o600);
