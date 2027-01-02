@@ -32,18 +32,41 @@ pub fn replaces(args: &Value) -> bool {
     args.get("replace").and_then(Value::as_bool) == Some(true)
 }
 
+/// Whether this call goes from one computer to another.
+pub fn sends(args: &Value) -> bool {
+    action_of(args) == "send"
+}
+
+/// The computer that is written on.
+pub fn dest_host_of(args: &Value) -> String {
+    if sends(args) {
+        arg_str(args, "to_host").trim().to_string()
+    } else {
+        host_of(args)
+    }
+}
+
+/// The path that is written to.
+pub fn dest_path_of(args: &Value) -> String {
+    if sends(args) {
+        arg_str(args, "to_path").trim().to_string()
+    } else {
+        path_of(args)
+    }
+}
+
 /// Whether this call writes on a computer. Only then does it carry a marker from governance.
 pub fn writes(args: &Value) -> bool {
-    action_of(args) == "put"
+    action_of(args) == "put" || sends(args)
 }
 
-/// Whether what comes back holds what was on the computer.
+/// Whether what comes back holds what was on the computer: a file, or the names of what was sent.
 pub fn output_taints(args: &Value) -> bool {
-    action_of(args) == "get"
+    action_of(args) == "get" || sends(args)
 }
 
-/// Why a `put` needs the owner's yes, or `None`: a new file in a plain folder of theirs can simply
-/// be removed again. Follows "HQ asks because".
+/// Why a `put` or `send` needs the owner's yes, or `None`: a new file in a plain folder of theirs
+/// can simply be removed again. Follows "HQ asks because".
 pub fn asks(args: &Value) -> Option<&'static str> {
     if !writes(args) {
         return None;
@@ -51,8 +74,12 @@ pub fn asks(args: &Value) -> Option<&'static str> {
     if replaces(args) {
         return Some("it may replace a file, and the old one cannot be brought back");
     }
-    let file = file_of(args);
-    odd_place(&path_of(args)).or_else(|| odd_name(last_of(&file)))
+    let name = if sends(args) {
+        path_of(args)
+    } else {
+        file_of(args)
+    };
+    odd_place(&dest_path_of(args)).or_else(|| odd_name(last_of(name.trim_end_matches('/'))))
 }
 
 fn last_of(path: &str) -> &str {
@@ -145,31 +172,45 @@ pub fn refusal(args: &Value) -> Option<String> {
         );
     }
     let action = action_of(args);
-    if action != "get" && action != "put" {
-        return Some("action is get or put.".into());
+    if !["get", "put", "send"].contains(&action.as_str()) {
+        return Some("action is get, put or send.".into());
     }
-    let host = host_of(args);
-    let plain_host = !host.is_empty()
-        && host.chars().count() <= MAX_HOST_CHARS
-        && host
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
-    if !plain_host {
+    let plain_host = |host: &str| {
+        !host.is_empty()
+            && host.chars().count() <= MAX_HOST_CHARS
+            && host
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+    };
+    if !plain_host(&host_of(args)) {
         return Some("Name the computer (host), as host_list shows it.".into());
     }
-    let path = path_of(args);
     let bad = |p: &str| {
         p.chars().count() > MAX_PATH_CHARS
             || p.chars().any(char::is_control)
             || hq_db::tasks::has_hidden_chars(p)
             || p.split('/').any(|c| c == "..")
     };
-    if !(path.starts_with('/') || path == "~" || path.starts_with("~/")) || bad(&path) {
+    let full = |p: &str| (p.starts_with('/') || p == "~" || p.starts_with("~/")) && !bad(p);
+    let path = path_of(args);
+    if !full(&path) {
         return Some(
             "path is the full path on that computer, or starts with ~/, with no .. in it.".into(),
         );
     }
-    if action == "get" {
+    if sends(args) {
+        let to = dest_host_of(args);
+        if !plain_host(&to) || to == host_of(args) {
+            return Some("Name the other computer it goes to (to_host).".into());
+        }
+        if !full(&dest_path_of(args)) {
+            return Some(
+                "to_path is the full path on that computer, or starts with ~/, with no .. in it."
+                    .into(),
+            );
+        }
+    }
+    if action != "put" {
         // The owner's switch opens their own files too (`crate::skip_permissions` says what waits).
         if hq_tool_api::skip_permissions::on() {
             return None;
@@ -192,11 +233,19 @@ pub fn summary(args: &Value) -> Option<Vec<(&'static str, String)>> {
     if !writes(args) {
         return None;
     }
-    let mut rows = vec![
-        ("Computer", host_of(args)),
-        ("File", file_of(args)),
-        ("Goes to", path_of(args)),
-    ];
+    let mut rows = if sends(args) {
+        vec![
+            ("From", format!("{} on {}", path_of(args), host_of(args))),
+            ("Computer", dest_host_of(args)),
+            ("Goes to", dest_path_of(args)),
+        ]
+    } else {
+        vec![
+            ("Computer", host_of(args)),
+            ("File", file_of(args)),
+            ("Goes to", path_of(args)),
+        ]
+    };
     if replaces(args) {
         rows.push(("Replaces", "the file that stands there".into()));
     }
@@ -211,10 +260,14 @@ pub fn describe(args: &Value) -> Option<String> {
     let why = asks(args).unwrap_or(
         "this chat has read text from outside your own computers, which someone else could have written",
     );
+    let what = if sends(args) {
+        format!("{} from {}", path_of(args), host_of(args))
+    } else {
+        format!("{} from HQ's notes", file_of(args))
+    };
     Some(format!(
-        "This copies {} from HQ's notes to {} on {}.\n\nHQ asks because {why}.",
-        file_of(args),
-        path_of(args),
-        host_of(args)
+        "This copies {what} to {} on {}.\n\nHQ asks because {why}.",
+        dest_path_of(args),
+        dest_host_of(args)
     ))
 }

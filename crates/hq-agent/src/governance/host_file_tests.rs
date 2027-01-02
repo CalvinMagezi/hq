@@ -69,6 +69,21 @@ async fn a_new_file_goes_without_a_card_and_replacing_one_asks_in_every_mode() {
 }
 
 #[tokio::test]
+async fn sending_between_computers_is_judged_like_putting_a_file() {
+    let g = chat(PermissionMode::Default);
+    let send = |to: &str| {
+        json!({ "action": "send", "host": "laptop", "path": "~/lab/field",
+                "to_host": "tablet", "to_path": to })
+    };
+    let new = send("~/lab/field");
+    assert!(wrote(&call(&g, TOOL, &new).await, &new));
+    assert!(asked(&call(&g, TOOL, &send("~/.zshrc")).await));
+    let mut over = new.clone();
+    over["replace"] = json!(true);
+    assert!(asked(&call(&g, TOOL, &over).await));
+}
+
+#[tokio::test]
 async fn a_marker_from_the_model_is_worth_nothing() {
     let g = chat(PermissionMode::Default);
     let mut args = put("~/.zshrc");

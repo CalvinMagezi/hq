@@ -1,4 +1,5 @@
-//! `host_file`: the owner's chat brings one file from a connected computer, or puts one there.
+//! `host_file`: the owner's chat brings one file from a connected computer, puts one there, or
+//! sends a file or folder from one computer to another ([`send`]).
 //!
 //! `host_run` gives back words only, so a screenshot, a photo of a board or a log worth keeping
 //! stayed on the computer, and a firmware image sent to the chat could not get to the computer the
@@ -7,10 +8,11 @@
 //! a folder on the computer. The host moves it in pieces (`crates/hq-host/src/owner_files.rs`).
 //!
 //! What asks ([`rules`]): bringing a file in asks nobody, and keys, logins and programs' private
-//! data are never brought in. Putting a new file in a plain folder of the owner's asks nobody
+//! data are never brought in or sent on. Putting or sending a new file in a plain folder of the
+//! owner's asks nobody
 //! either, in a chat that holds only the owner's own text. Replacing a file, or writing where
 //! programs and settings live, asks. As with `host_run`, governance sets [`MARKER_ARG`] once a `put`
-//! was let through, bound to exactly its arguments, and nothing is written without it.
+//! or `send` was let through, bound to exactly its arguments, and nothing is written without it.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -28,8 +30,10 @@ use crate::look_at_image;
 use hq_tool_api::registry::HqTool;
 
 mod rules;
+mod send;
 pub(crate) use rules::private_place;
-pub use rules::{asks, describe, output_taints, refusal, summary, writes};
+pub use rules::{asks, describe, output_taints, refusal, sends, summary, writes};
+pub(crate) use rules::{dest_host_of, dest_path_of};
 use rules::{file_of, host_of, odd_place, path_of, replaces};
 
 pub const TOOL: &str = "host_file";
@@ -191,7 +195,7 @@ fn get(host: &Host, vault: &Path, copies: &Path, args: &Value, any_file: bool) -
         "file" => {}
         "missing" => bail!("{} is not there on {}", place.path, host.name()),
         "folder" => bail!(
-            "{} is a folder: name one file in it, or pack it into one file first",
+            "{} is a folder: name one file in it, or use send to copy the folder to another computer",
             place.path
         ),
         _ => bail!("{} is not an ordinary file", place.path),
@@ -238,13 +242,15 @@ fn same_place(asked: &str, real: &str) -> bool {
     }
 }
 
-/// Where a `put` goes: `path` itself, or a file of the same name inside it when it is a folder.
-fn target(host: &Host, args: &Value) -> Result<Place> {
-    let asked = path_of(args);
-    let place = look(host, &asked)?;
+/// How a path on a computer is looked at.
+type Look = fn(&Host, &str) -> Result<Place>;
+
+/// Where a `put` or `send` goes: `asked` itself, or `name` inside it when it is a folder.
+fn target(host: &Host, args: &Value, asked: &str, name: &str, look: Look) -> Result<Place> {
+    let place = look(host, asked)?;
     // A link may lead from a plain folder to one where writing asks, or away from what was approved.
     if let Some(why) = odd_place(&place.path)
-        && !(asks(args).is_some() && same_place(&asked, &place.path))
+        && !(asks(args).is_some() && same_place(asked, &place.path))
     {
         bail!(
             "Nothing was written: {asked} leads to {} on {}, and {why}. Ask again with that full path; the owner is asked on a card.",
@@ -255,11 +261,7 @@ fn target(host: &Host, args: &Value) -> Result<Place> {
     if place.kind != "folder" {
         return Ok(place);
     }
-    let inner = format!(
-        "{}/{}",
-        place.path.trim_end_matches('/'),
-        last_of(&file_of(args))
-    );
+    let inner = format!("{}/{name}", place.path.trim_end_matches('/'));
     let found = look(host, &inner)?;
     if found.path != inner {
         bail!(
@@ -268,6 +270,11 @@ fn target(host: &Host, args: &Value) -> Result<Place> {
         );
     }
     Ok(found)
+}
+
+/// [`target`] of a `put`.
+fn put_target(host: &Host, args: &Value) -> Result<Place> {
+    target(host, args, &path_of(args), last_of(&file_of(args)), look)
 }
 
 /// Why a `put` cannot go to `to`, or `None`.
@@ -298,11 +305,24 @@ fn read_from_vault(vault: &Path, args: &Value) -> Result<Vec<u8>> {
 
 fn put(host: &Host, vault: &Path, args: &Value) -> Result<Value> {
     let bytes = read_from_vault(vault, args)?;
-    let to = target(host, args)?;
+    let to = put_target(host, args)?;
     if let Some(why) = blocked_at(&to, args) {
         bail!(why);
     }
-    let sha256 = hex::encode(Sha256::digest(&bytes));
+    write_pieces(host, &to.path, &bytes, replaces(args))?;
+    Ok(json!({
+        "ok": true,
+        "host": host.name(),
+        "path": to.path,
+        "bytes": bytes.len(),
+        "replaced": to.kind == "file",
+        "note": "The whole file is there: the computer checked it against its SHA-256.",
+    }))
+}
+
+/// Writes `bytes` to `path` on `host`, which checks the whole against its SHA-256.
+fn write_pieces(host: &Host, path: &str, bytes: &[u8], replace: bool) -> Result<()> {
+    let sha256 = hex::encode(Sha256::digest(bytes));
     // An empty file is one empty piece.
     let mut pieces: Vec<&[u8]> = bytes.chunks(MAX_PIECE_BYTES).collect();
     if pieces.is_empty() {
@@ -314,25 +334,19 @@ fn put(host: &Host, vault: &Path, args: &Value) -> Result<Value> {
             host,
             "host.file_write",
             json!({
-                "path": to.path,
+                "path": path,
                 "offset": i * MAX_PIECE_BYTES,
                 "data": STANDARD.encode(piece),
                 "sha256": (i == last).then_some(&sha256),
-                "replace": replaces(args),
+                "replace": replace,
             }),
         )?;
     }
-    Ok(json!({
-        "ok": true,
-        "host": host.name(),
-        "path": to.path,
-        "bytes": bytes.len(),
-        "replaced": to.kind == "file",
-        "note": "The whole file is there: the computer checked it against its SHA-256.",
-    }))
+    Ok(())
 }
 
-/// Does the call on `host`. `args` passed [`refusal`] and, when it writes, [`authorised`].
+/// Does a `get` or `put` on `host`. `args` passed [`refusal`] and, when it writes,
+/// [`authorised`].
 /// `any_file`: the owner's Skip permissions switch let this call through, and it opens their own
 /// logins and program data too.
 fn run(host: &Host, vault: &Path, copies: &Path, args: &Value, any_file: bool) -> Result<Value> {
@@ -361,23 +375,25 @@ impl HqTool for HostFileTool {
 
     fn search_hint(&self) -> Option<&str> {
         Some(
-            "Copy a file, photo or screenshot from a computer into the chat, or send an attached file to a computer",
+            "Copy a file, photo or screenshot from a computer into the chat, send an attached file to a computer, or send a file or folder from one computer to another",
         )
     }
 
     fn description(&self) -> &str {
-        "Move one file between a connected computer and this chat. get copies it from the computer into the vault and shows you a picture (a screenshot, a photo of a board). put copies a vault file, such as one the owner attached, to a path or folder on the computer. For a file on a phone or board, first bring it to the computer (adb pull, adb exec-out screencap) with host_run or host_terminal. A new file in the owner's own folders needs no yes; replacing one or writing among programs and settings asks. Keys, logins and browser data are never brought in. Never put vault notes on a computer for a helper: it is given them by its task. At most 64 MB."
+        "Move files between the owner's computers (tablets too) and this chat. get: one file into the vault, a picture is shown. put: a vault file onto a computer. send: a file or folder from host to to_host; a folder lands as a new folder, without .git and build folders. A phone's or board's file comes to the computer first (adb pull). Replacing, or writing among programs and settings, asks; keys and logins never move. Never put vault notes on a computer for a helper: its task gives them. At most 64 MB."
     }
 
     fn parameters(&self) -> Value {
         json!({
             "type": "object",
             "properties": {
-                "action": { "type": "string", "enum": ["get", "put"] },
-                "host": { "type": "string", "description": "The computer, as host_list shows it" },
-                "path": { "type": "string", "description": "Full path on the computer, or ~/... For put it may be a folder" },
+                "action": { "type": "string", "enum": ["get", "put", "send"] },
+                "host": { "type": "string", "description": "The computer, as host_list shows it. send: the one it comes from" },
+                "path": { "type": "string", "description": "Full path on the computer, or ~/... For put it may be a folder. send: the file or folder to copy" },
                 "file": { "type": "string", "description": "put: vault path of the file to send" },
-                "replace": { "type": "boolean", "description": "put: replace the file that is there (default false)" }
+                "to_host": { "type": "string", "description": "send: the computer it goes to" },
+                "to_path": { "type": "string", "description": "send: where it goes there, full or ~/... An existing folder gets it inside" },
+                "replace": { "type": "boolean", "description": "put or send of one file: replace the file that is there (default false)" }
             },
             "required": ["action", "host", "path"]
         })
@@ -400,6 +416,19 @@ impl HqTool for HostFileTool {
             return None;
         }
         // Never a card for a file that is not there, or a place it cannot go.
+        if sends(args) {
+            let asked = args.clone();
+            return crate::host_ready::blocked_then(
+                &dest_host_of(args),
+                crate::host_ready::Needs::Unlocked,
+                move |host| {
+                    look(host, &dest_path_of(&asked))
+                        .err()
+                        .map(|e| format!("{e:#}"))
+                },
+            )
+            .await;
+        }
         if let Err(e) = read_from_vault(&self.vault, args) {
             return Some(format!("{e:#}"));
         }
@@ -407,7 +436,7 @@ impl HqTool for HostFileTool {
         crate::host_ready::blocked_then(
             &host_of(args),
             crate::host_ready::Needs::Unlocked,
-            move |host| match target(host, &asked) {
+            move |host| match put_target(host, &asked) {
                 Ok(to) => blocked_at(&to, &asked),
                 Err(why) => Some(format!("{why:#}")),
             },
@@ -421,13 +450,17 @@ impl HqTool for HostFileTool {
         }
         if writes(&args) && !authorised(&args) {
             bail!(
-                "Putting a file on a computer is only for the owner's own chat in its normal permission mode. Nothing was written."
+                "Writing on a computer is only for the owner's own chat in its normal permission mode. Nothing was written."
             );
         }
         let vault = self.vault.clone();
         let any_file = hq_tool_api::skip_permissions::on();
         blocking(move || {
             let host = crate::agent_host::host(Some(&host_of(&args)))?;
+            if sends(&args) {
+                let to = crate::agent_host::host(Some(&dest_host_of(&args)))?;
+                return send::send(&host, &to, &args, any_file);
+            }
             run(&host, &vault, &look_at_image::copies_dir(), &args, any_file)
         })
         .await?

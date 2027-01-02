@@ -1217,11 +1217,12 @@ One command at a time does not fit work on hardware: you ssh from one computer t
 
 ### Files and pictures between a computer and the chat
 
-`host_file` (`crates/hq-tools/src/host_file/`) moves one file at a time, at most 64 MB.
+`host_file` (`crates/hq-tools/src/host_file/`) moves one file at a time, or with `send` a file or a whole folder from one computer to another, at most 64 MB (a folder packed).
 
 - **`get`** copies a file from a computer into the vault, under `_media/computers/<date>/`, and shows HQ's model a picture scaled down (`hq_tool_api::pictures`), so HQ can look at a screenshot or a photo of a board. You open it from the path in the reply. Something on a phone or a board first comes to the computer (`adb pull`, `adb exec-out screencap -p > shot.png`) with `host_run` or `host_terminal`.
 - **`put`** copies a file of the vault, such as one you attached in the chat, to a path or a folder on a computer. The computer checks its SHA-256 before the file takes its place.
-- **What asks.** `get` asks nobody. `put` of a new file into an ordinary folder of yours asks nobody either, since you can simply remove it. Replacing a file asks, and so does writing outside your own folders, into a hidden folder, `Library`, `Applications` or a `bin` folder. While the chat holds text from beyond your own computers, every `put` asks. The rules are in `host_file/rules.rs`.
+- **`send`** copies a file or folder from `host` to `to_host`, a tablet included, without going through the vault. A folder travels as one compressed archive and arrives as a new folder: one that is there is never merged into, and an existing folder gets it inside. Links, `.git`, `node_modules`, `target` and other build folders stay behind, and so does every file a `get` would refuse. The source is not changed. It needs `tar` on both computers.
+- **What asks.** `get` asks nobody. A `send` is judged as a `put` on the computer it goes to. `put` of a new file into an ordinary folder of yours asks nobody either, since you can simply remove it. Replacing a file asks, and so does writing outside your own folders, into a hidden folder, `Library`, `Applications` or a `bin` folder. While the chat holds text from beyond your own computers, every `put` asks. The rules are in `host_file/rules.rs`.
 - **What never comes in.** Keys, logins, files whose name says they hold a secret, hidden folders of the home folder, and `~/Library` except its logs and build output. A link is judged by where it leads.
 - **On the host.** `host.file_look`, `host.file_read` and `host.file_write` (`crates/hq-host/src/owner_files.rs`) work in pieces of 256 KB, because one line of the control socket holds 1 MB. An unfinished file stands beside its target under a hidden name ending in `.hq-part`. Without `replace` the last step refuses a name that is in use. A locked-down host moves nothing.
 
