@@ -493,6 +493,10 @@ mod hygiene_tests;
 mod inbox;
 #[cfg(test)]
 mod inbox_tests;
+#[cfg(test)]
+mod job_tests;
+mod job_unblocks;
+mod jobs;
 mod leases;
 mod links;
 mod merge;
@@ -563,6 +567,8 @@ pub use free::*;
 pub use handover::*;
 pub use hold::*;
 pub use inbox::*;
+pub use job_unblocks::*;
+pub use jobs::*;
 pub use leases::*;
 pub use links::*;
 pub use merge::*;

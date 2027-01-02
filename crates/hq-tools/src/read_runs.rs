@@ -55,6 +55,7 @@ const READ_TOOLS: &[&str] = &[
     "task_overview",
     "task_related",
     "task_stale",
+    "task_unblocks",
     "tool_output_read",
     "topic_read",
     "trace",

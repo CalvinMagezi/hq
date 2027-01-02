@@ -3465,8 +3465,13 @@ mod tests {
             "task_get",
             "task_heartbeat",
             "task_history",
+            // Reviewed: a job's checkpoint and result on a task the helper holds. Recording a fact,
+            // setting or cancelling a job is refused to a helper. It asks before every call.
+            "task_job",
             "task_list",
             "task_release",
+            // Reviewed: read-only, and a helper sees only the tasks it may read. It asks first.
+            "task_unblocks",
             "team_roster",
             // Reviewed: reads the role catalogue and scores a plan; starts and writes nothing.
             "team_template",

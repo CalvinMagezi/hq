@@ -134,6 +134,7 @@ task_create
 task_create_from_note
 task_create_many
 task_heartbeat
+task_job
 task_link_add
 task_link_remove
 task_next

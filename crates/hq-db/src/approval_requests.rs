@@ -283,14 +283,16 @@ pub fn decline_waiting(db: &Database) -> Result<usize> {
 /// call through: the request reads as declined, or as expired when it was a standing one (see
 /// [`STANDING_SOURCE`]). "Stop everything" uses it.
 pub fn revoke_unspent(db: &Database) -> Result<usize> {
-    db.with_conn(|c| {
-        let sql = format!(
-            "UPDATE value_items SET engagement = 'revoked',
-               state = CASE WHEN source_task = ?1 THEN 'expired' ELSE 'dismissed' END
-             WHERE state = 'engaged' AND engagement = 'approved' AND {PERMISSION}"
-        );
-        Ok(c.execute(&sql, params![STANDING_SOURCE])?)
-    })
+    db.with_conn(revoke_unspent_on)
+}
+
+pub(crate) fn revoke_unspent_on(c: &Connection) -> Result<usize> {
+    let sql = format!(
+        "UPDATE value_items SET engagement = 'revoked',
+           state = CASE WHEN source_task = ?1 THEN 'expired' ELSE 'dismissed' END
+         WHERE state = 'engaged' AND engagement = 'approved' AND {PERMISSION}"
+    );
+    Ok(c.execute(&sql, params![STANDING_SOURCE])?)
 }
 
 #[cfg(test)]

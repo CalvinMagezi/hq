@@ -129,6 +129,17 @@ pub enum TaskCmd {
         /// Window in days (default 30)
         days: Option<i64>,
     },
+    /// What recording a fact would open up, or every missing fact ranked (text, this machine's
+    /// database)
+    Unblocks {
+        /// Such as r1/room.height
+        fact: Option<String>,
+    },
+    /// Conditional work: see why a job waits, record a fact, settle a lost attempt
+    Job {
+        #[command(subcommand)]
+        cmd: super::task_job::JobCmd,
+    },
     /// Install the hq-tasks skill into your coding agents (claude, codex, cursor or all;
     /// default: the agents found on this machine)
     InstallSkill {
@@ -272,8 +283,13 @@ fn call_for(
             put(&mut a, "summary", summary);
             ("task_release", Value::Object(a))
         }
-        TaskCmd::Time { .. } | TaskCmd::InstallSkill { .. } => {
-            bail!("`time` and `install-skill` run locally, not through the gateway")
+        TaskCmd::Time { .. }
+        | TaskCmd::Unblocks { .. }
+        | TaskCmd::Job { .. }
+        | TaskCmd::InstallSkill { .. } => {
+            bail!(
+                "`time`, `unblocks`, `job` and `install-skill` run locally, not through the gateway"
+            )
         }
     })
 }
@@ -281,6 +297,8 @@ fn call_for(
 pub async fn run(config: &HqConfig, cmd: TaskCmd) -> Result<()> {
     match cmd {
         TaskCmd::Time { days } => return super::tasks::run(config, "time", days).await,
+        TaskCmd::Unblocks { fact } => return super::task_job::unblocks(config, fact.as_deref()),
+        TaskCmd::Job { cmd } => return super::task_job::run(config, cmd),
         TaskCmd::InstallSkill {
             agents,
             dry_run,
