@@ -235,6 +235,8 @@ fn settings_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
             get(capabilities_api::capabilities_handler),
         )
         .merge(suite_routes())
+        .merge(app_notes::routes())
+        .merge(app_keys_api::routes())
         .route("/api/adoption", get(adoption_api::adoption_handler))
         .route(
             "/api/tool-predictor/report",

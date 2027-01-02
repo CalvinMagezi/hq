@@ -94,6 +94,7 @@ export const SETTINGS_SECTIONS = [
   'safety',
   'folders',
   'access',
+  'apps',
   'memory',
   'backup',
   'spending',

@@ -62,6 +62,19 @@ pub fn answer(token: &str, nonce: &[u8]) -> String {
     URL_SAFE_NO_PAD.encode(crate::approval_key::hmac_sha256(token.as_bytes(), &message))
 }
 
+/// Domain separation for [`answer_app_key`].
+const APP_LABEL: &[u8] = b"hq-app-notes-proof/1";
+
+/// The same check for an app that holds a notes key instead of the web token
+/// (`docs/APP_NOTES.md`). HQ keeps only the key's SHA-256, so that hash is the HMAC key: the app
+/// computes it from the key it holds.
+pub fn answer_app_key(key_sha256: &[u8], nonce: &[u8]) -> String {
+    let mut message = Vec::with_capacity(APP_LABEL.len() + nonce.len());
+    message.extend_from_slice(APP_LABEL);
+    message.extend_from_slice(nonce);
+    URL_SAFE_NO_PAD.encode(crate::approval_key::hmac_sha256(key_sha256, &message))
+}
+
 /// A fresh nonce for a client to send, already encoded.
 pub fn new_nonce() -> String {
     let bytes: [u8; NONCE_BYTES] = rand::random();
@@ -91,6 +104,17 @@ mod tests {
         assert_eq!(nonce, (0u8..32).collect::<Vec<_>>());
         assert_eq!(answer(TOKEN, &nonce), PROOF);
         assert!(verify(TOKEN, NONCE, PROOF));
+    }
+
+    #[test]
+    fn an_app_key_answer_matches_the_documented_vector() {
+        use sha2::{Digest, Sha256};
+        let key = format!("hqx_0123456789ab_{NONCE}");
+        let hash = Sha256::digest(key.as_bytes());
+        assert_eq!(
+            answer_app_key(&hash, &decode_nonce(NONCE).unwrap()),
+            "GEEd878IzVJkXNkWcd923iHHl6_A0aG4ulhqLXLl1Mo"
+        );
     }
 
     #[test]

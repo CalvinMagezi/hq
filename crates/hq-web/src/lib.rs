@@ -9,9 +9,13 @@ pub use router::create_router;
 pub use vault_api::{lite_hides, lite_hides_resolved};
 mod adoption_api;
 mod agent_activity_api;
+mod app_keys_api;
 mod app_lock_api;
 mod app_lock_gate;
 mod app_lock_reset;
+mod app_notes;
+#[cfg(test)]
+mod app_notes_tests;
 pub mod auth;
 mod auto_title;
 mod backup_download;

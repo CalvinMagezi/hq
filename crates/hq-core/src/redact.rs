@@ -11,7 +11,8 @@ use std::sync::LazyLock;
 /// In order: `sk-` keys (OpenRouter `sk-or-v1-` and Anthropic `sk-ant-api03-` carry dashes), GitHub
 /// classic and fine-grained tokens, AWS access keys, HQ's own secrets (a prefix and 64 hex: web
 /// device tokens `hqw_`, paired devices' MCP keys `hqd_`, launched agents' session tokens `hqs_`,
-/// the connector's `hqo_`, `hqr_`, `hqc_` and task lease tokens `hql_`), Stripe live secret keys,
+/// the connector's `hqo_`, `hqr_`, `hqc_` and task lease tokens `hql_`; app notes keys `hqx_` with their
+/// 12 hex id), Stripe live secret keys,
 /// Google API keys, Slack tokens, and Telegram bot tokens (`<bot id>:<35 characters>`, also inside
 /// `api.telegram.org/bot<token>/`, so no word boundary in front). Then GitLab, Hugging Face and npm
 /// tokens, Google sign-in tokens and client secrets, Groq, xAI and Perplexity keys, Tailscale keys,
@@ -22,7 +23,7 @@ pub const KEY_SHAPES: [&str; 22] = [
     r"gh[oprsu]_[A-Za-z0-9]{20,}",
     r"A[KS]IA[0-9A-Z]{16}",
     r"github_pat_[A-Za-z0-9_]{22,}",
-    r"\bhq[cdlorsw]_[0-9a-f]{64}",
+    r"\bhq(?:[cdlorsw]_|x_[0-9a-f]{12}_)[0-9a-f]{64}",
     r"\b[sr]k_live_[A-Za-z0-9]{16,}",
     r"\bAIza[0-9A-Za-z_-]{35}",
     r"\bxox[abprs]-[A-Za-z0-9-]{10,}",
@@ -457,6 +458,11 @@ mod tests {
             );
             assert!(looks_like_credential(&format!("sent {secret}")), "{prefix}");
         }
+        let app_key = format!("hqx_0123456789ab_{hex}");
+        assert_eq!(
+            redact_secrets(&format!("key={app_key};")),
+            "key=[REDACTED];"
+        );
         // A different prefix, or one with a short body, is just a word.
         let other = format!("hqx_{hex}");
         assert_eq!(redact_secrets(&other), other);

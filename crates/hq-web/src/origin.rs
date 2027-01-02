@@ -185,6 +185,8 @@ const ALWAYS_NEEDS_HEADER: &[&str] = &[
     "/api/settings/provider-key",
     "/api/oauth/",
     "/api/auth/",
+    "/api/app-keys",
+    "/api/app-keys/*",
 ];
 
 fn matches_route(route: &str, path: &str) -> bool {
