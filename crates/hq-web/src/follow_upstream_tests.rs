@@ -84,7 +84,8 @@ fn asked(method: &str, path: &str, token: &str, body: &str) -> Request<Body> {
         .method(method)
         .uri(path)
         .header("host", "127.0.0.1:5678")
-        .header("authorization", format!("Bearer {token}"));
+        .header("authorization", format!("Bearer {token}"))
+        .header(SHOWN_HEADER, "1");
     if !body.is_empty() {
         request = request
             .header("content-type", "application/json")
@@ -120,6 +121,10 @@ async fn nothing_is_passed_on_until_an_hq_is_chosen_and_again_after_it_is_let_go
     assert_eq!(status, StatusCode::OK);
     assert_eq!(theirs["uri"], "/api/spaces?view=all");
     assert_eq!(theirs["followed"], "1");
+    // What does not ask for the shown HQ stays here.
+    let mut mine = read();
+    mine.headers_mut().remove(SHOWN_HEADER);
+    assert_eq!(answer(&app, mine).await.1, own);
     let (_, sent) = answer(&app, asked("POST", "/api/tasks", MINE, r#"{"a":1}"#)).await;
     assert_eq!(sent["method"], "POST");
     assert_eq!(sent["body"], r#"{"a":1}"#);
@@ -136,6 +141,7 @@ async fn hello_keeps_this_servers_version_under_the_other_hqs_name_for_this_devi
     let hello = |host: &str| {
         Request::get(HELLO_PATH)
             .header("host", host)
+            .header(SHOWN_HEADER, "1")
             .body(Body::empty())
             .unwrap()
     };
@@ -202,7 +208,7 @@ async fn the_chat_socket_reaches_the_other_hq_with_its_sign_in() {
     let (_vault, app) = local();
     follow(&app, port).await;
     let here = serve(app).await;
-    let mut ask = format!("ws://127.0.0.1:{here}/ws?thread=a")
+    let mut ask = format!("ws://127.0.0.1:{here}/ws?thread=a&shown=1")
         .into_client_request()
         .unwrap();
     ask.headers_mut().insert(
@@ -222,7 +228,7 @@ async fn the_chat_socket_reaches_the_other_hq_with_its_sign_in() {
 
 #[test]
 fn the_ticket_stays_here() {
-    let uri: Uri = "/ws?ticket=abc&thread=a".parse().unwrap();
+    let uri: Uri = "/ws?ticket=abc&thread=a&shown=1".parse().unwrap();
     assert_eq!(socket_url(4000, &uri), "ws://127.0.0.1:4000/ws?thread=a");
     let uri: Uri = "/ws?ticket=abc".parse().unwrap();
     assert_eq!(socket_url(4000, &uri), "ws://127.0.0.1:4000/ws");
@@ -239,7 +245,7 @@ async fn a_socket_opened_with_the_owners_ticket_reaches_the_other_hq_too() {
     let here = serve(app).await;
     let ticket = minted["ticket"].as_str().unwrap();
     let (mut socket, _) = tokio_tungstenite::connect_async(format!(
-        "ws://127.0.0.1:{here}/ws?ticket={ticket}&thread=a"
+        "ws://127.0.0.1:{here}/ws?ticket={ticket}&thread=a&shown=1"
     ))
     .await
     .unwrap();
