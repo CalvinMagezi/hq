@@ -757,9 +757,8 @@ async fn a_project_is_brought_to_a_listed_computer_that_is_on_and_lacks_it() {
 }
 
 #[tokio::test]
-async fn allowed_any_computer_another_takes_the_step_and_the_charter_covers_it() {
-    let mut l = Loop::new();
-    l.config.agent_host.placement.goals_any_computer = true;
+async fn with_no_listed_computer_on_another_takes_the_step_and_the_charter_covers_it() {
+    let l = Loop::new();
     let id = on_two_computers(&l).await;
     l.hands
         .away
@@ -779,6 +778,14 @@ async fn allowed_any_computer_another_takes_the_step_and_the_charter_covers_it()
         charter.hosts
     );
     assert!(charter.folders.iter().any(|f| f == "/work/spare/app"));
+    let said =
+        l.w.db
+            .with_conn(|c| goals::events(c, &id, 100))
+            .unwrap()
+            .into_iter()
+            .filter(|e| e.text.contains("not one of the computers"))
+            .count();
+    assert_eq!(said, 1);
 }
 
 #[tokio::test]
@@ -797,8 +804,9 @@ async fn a_computer_the_goal_does_not_list_is_left_alone_while_a_listed_one_is_o
 }
 
 #[tokio::test]
-async fn a_computer_the_goal_does_not_list_is_not_used_by_default() {
-    let l = Loop::new();
+async fn a_goal_can_be_kept_to_the_computers_it_lists() {
+    let mut l = Loop::new();
+    l.config.agent_host.placement.goals_any_computer = false;
     on_two_computers(&l).await;
     l.hands
         .away

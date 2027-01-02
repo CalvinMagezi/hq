@@ -119,9 +119,10 @@ A goal does not wait for you to notice that something stopped it.
   The chat update says so. Work never pushed from another computer is not in the clone, and the
   helper is told to say so if its step needs it. `agent_host.placement.goals_move: false` turns the
   cloning off.
-- **No listed computer can take the step:** the step waits. Set
-  `agent_host.placement.goals_any_computer: true` to let HQ use another of your computers that is on
-  and has a coding agent; it and the folder are then added to what the goal's helpers may touch.
+- **No listed computer can take the step:** HQ uses another of your computers that is on and has a
+  coding agent. It and the project folder are added to what the goal's helpers may touch, and the
+  chat update names it. `agent_host.placement.goals_any_computer: false` keeps a goal to the
+  computers it lists, and the step waits.
 - **A computer without the tools** is passed over: a code step that names cargo, Rust, npm, bun or
   Docker only starts where that program is installed.
 - **A check that cannot run** because its computer is away changes nothing: what was last seen

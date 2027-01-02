@@ -1,6 +1,6 @@
 //! A step no computer started goes to a listed one that is on, with the project brought to it
-//! (`goals::reach`). With `goals_any_computer`, one the goal does not list is used when no listed
-//! one can take it.
+//! (`goals::reach`). With `goals_any_computer` (the default), one the goal does not list is used
+//! when no listed one can take it.
 
 use super::*;
 
@@ -23,6 +23,16 @@ pub(super) fn copy_note(env: &Env<'_>, goal: &Goal, host: Option<&str>) -> Resul
         .iter()
         .any(|e| e.kind == "brought" && e.text.starts_with(&prefix));
     Ok(if cloned { MOVED } else { "" })
+}
+
+/// Says once that the goal is now working on a computer it does not list.
+fn say_unlisted(env: &Env<'_>, goal: &Goal, host: &str) -> Result<()> {
+    let text = format!("{host} is not one of the computers this goal lists");
+    let events = env.db.with_conn(|c| goals::events(c, &goal.id, 300))?;
+    if events.iter().any(|e| e.kind == "brought" && e.text == text) {
+        return Ok(());
+    }
+    env.record(goal, "brought", &text)
 }
 
 /// The goal's projects: each repository once, with a folder listed for it. A goal with no folder
@@ -124,7 +134,12 @@ pub(super) async fn another(
                 ..base.clone()
             };
             match try_start(env, goal, task, &job).await? {
-                Tried::Started => return Ok(Tried::Started),
+                Tried::Started => {
+                    if !scope.hosts.contains(host) {
+                        say_unlisted(env, goal, host)?;
+                    }
+                    return Ok(Tried::Started);
+                }
                 Tried::Wait => waiting = true,
                 Tried::Failed(e) => why.push(resume::on_computer(Some(host), &e)),
             }
