@@ -131,8 +131,6 @@ fn spawn_on_has_exactly_these_callers() {
     assert_eq!(
         files_with("spawn_on("),
         set(&[
-            // a task handed to a helper in one call
-            "hq-tools/src/harness_session/handoff.rs",
             // a task handed from one helper to another
             "hq-tools/src/harness_session/handover/live.rs",
             "hq-tools/src/harness_session/launch.rs",
@@ -148,6 +146,8 @@ fn spawn_on_has_exactly_these_callers() {
         set(&[
             // lane failover
             "hq-tools/src/harness_session/failover.rs",
+            // a task handed to a helper in one call
+            "hq-tools/src/harness_session/handoff.rs",
             "hq-tools/src/harness_session/launch.rs",
         ]),
         "{HELP}"
