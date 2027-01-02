@@ -17,6 +17,7 @@ pub mod file;
 pub mod note;
 pub mod pass;
 pub mod plan;
+pub mod reach;
 pub mod recall;
 pub mod report;
 pub mod review;

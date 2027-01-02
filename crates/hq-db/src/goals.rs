@@ -1180,6 +1180,26 @@ pub fn helper_folders(conn: &Connection, task_id: &str) -> Result<Vec<String>> {
     Ok(rows)
 }
 
+/// Where a goal's helpers have worked, newest first: the computer, and the project folder there
+/// (a worktree's repository rather than the worktree). `running` asks only for those still at it.
+pub fn helper_places(
+    conn: &Connection,
+    goal_id: &str,
+    running: bool,
+) -> Result<Vec<(String, Option<String>)>> {
+    let mut stmt = conn.prepare(
+        "SELECT s.host, COALESCE(k.repo, s.cwd) FROM goal_helpers h \
+         JOIN harness_sessions s ON s.id = h.session_id \
+         LEFT JOIN session_checkouts k ON k.session_id = h.session_id \
+         WHERE h.goal_id = ?1 AND h.purpose = 'work' AND (?2 = 0 OR h.ended_at IS NULL) \
+         ORDER BY h.started_at DESC",
+    )?;
+    let rows = stmt
+        .query_map(params![goal_id, running], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
 pub fn end_helper(conn: &Connection, session_id: &str, now: i64) -> Result<()> {
     conn.execute(
         "UPDATE goal_helpers SET ended_at = ?2 WHERE session_id = ?1 AND ended_at IS NULL",

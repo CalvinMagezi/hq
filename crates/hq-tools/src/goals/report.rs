@@ -253,6 +253,7 @@ fn line(e: &Recorded, tasks: &[GoalTask]) -> Option<String> {
             clip(&titled(text, tasks), WHY_CHARS)
         ),
         "not_started" => format!("I couldn't start a helper on {name}: {}.", why()),
+        "brought" => format!("I moved work to another computer: {text}."),
         "sent_back" => format!("{name} was sent back: {}.", why()),
         "unchecked" => format!("{name} is waiting to be checked: {}.", why()),
         "not_counted" => format!("{name} was closed but is not counted: {}.", why()),

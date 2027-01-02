@@ -15,6 +15,7 @@ use hq_db::owner_asks::Ask;
 use serde_json::{Value, json};
 
 use super::checks::{self, Probe};
+use super::reach;
 use super::{charter_scope, file, note, parse_key, withdraw_cards};
 
 /// How many of the owner's steering lines a goal keeps.
@@ -62,10 +63,24 @@ pub fn build_charter(spec: &Spec, tasks: Vec<String>) -> Result<Charter, String>
     })
 }
 
-/// Opens or renews the goal's charter with the goal's own scope, never wider.
+/// Opens or renews the goal's charter with the goal's own scope, and the computers HQ moved its
+/// running helpers to.
 pub fn renew_charter(db: &Database, goal: &Goal, now: i64) -> Result<()> {
+    renew_charter_with(db, goal, &[], now)
+}
+
+/// [`renew_charter`] for a helper about to start at `places`.
+pub fn renew_charter_with(
+    db: &Database,
+    goal: &Goal,
+    places: &[(String, Option<String>)],
+    now: i64,
+) -> Result<()> {
+    let mut all = db.with_conn(|c| goals::helper_places(c, &goal.id, true))?;
+    all.extend_from_slice(places);
+    let spec = reach::widened(&goal.spec, &all);
     let initiative = goal.initiative_id.iter().cloned().collect();
-    let charter = build_charter(&goal.spec, initiative).map_err(|e| anyhow::anyhow!(e))?;
+    let charter = build_charter(&spec, initiative).map_err(|e| anyhow::anyhow!(e))?;
     hq_db::charters::create(db, &charter_scope(&goal.id), &charter, now)?;
     Ok(())
 }

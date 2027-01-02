@@ -1,6 +1,7 @@
 //! What the goal loop needs from the server: helpers to do the work, a reviewer to check it, and
 //! a model to plan. The web server implements these; tests stand in for them.
 
+use super::reach::Brought;
 use anyhow::Result;
 use async_trait::async_trait;
 use hq_core::goal::Evidence;
@@ -96,6 +97,14 @@ pub trait Crew: Send + Sync {
         None
     }
     async fn review(&self, check: &CheckJob) -> Reviewed;
+    /// The computers that could take a helper now, best first, for a step no listed one took.
+    async fn computers(&self, _skill: &str, _repo: Option<&str>) -> Vec<String> {
+        Vec::new()
+    }
+    /// Makes `repo` ready on `host` where `folder` would be, cloning it when it is not there.
+    async fn bring(&self, _host: &str, _folder: &str, _repo: &str) -> Result<Brought, String> {
+        Err("this server cannot move a project to another computer".into())
+    }
 }
 
 /// A one-shot model call with no tools. It plans and judges; it never does the work.
