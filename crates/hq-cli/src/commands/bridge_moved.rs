@@ -16,7 +16,7 @@ use super::Control;
 use anyhow::{Context, Result, anyhow, bail};
 use hq_bridge::{Bridge, EndpointId, lease, open_service};
 use hq_core::config::HqConfig;
-use hq_db::{Database, bridge as peers, hub_term, moved};
+use hq_db::{Database, bridge as peers, copy_hold, hub_term, moved};
 use hq_lease::{Reply, Request, VoterState, wire};
 use serde::Serialize;
 use serde_json::json;
@@ -34,6 +34,9 @@ pub(crate) struct OldHub<'a> {
     pub id: Option<&'a str>,
     /// Let it keep a live copy of this HQ, as it let this device keep one of its own.
     pub keeps_copy: bool,
+    /// The owner moved HQ and the old hub let go before it took the copy being restored, so
+    /// nothing can have been disconnected after it.
+    pub planned: bool,
 }
 
 /// What [`take_over`] did.
@@ -46,6 +49,10 @@ pub(crate) struct TookOver {
     pub old_hub_keeps_copy: bool,
     /// Whether the folder privacy rules it sent with its live copy were added to this config.
     pub rules_carried: bool,
+    /// Connections and agent keys that stay on hold until the owner turns them back on
+    /// (`hq_db::copy_hold`).
+    pub connections_held: usize,
+    pub keys_held: usize,
 }
 
 fn state_of(db: &Database) -> Result<VoterState> {
@@ -64,7 +71,8 @@ fn record(db: &Database, term: u64, holder: &str) -> Result<()> {
 
 /// Finishes a take-over on the phone becoming the HQ. `db` is the hub's database as just restored,
 /// not yet swapped in; `own` the database this phone is about to replace. Keeps this phone's own
-/// pairings, claims the next term for `me`, and, when `old.id` is named, adds the privacy rules it
+/// pairings, lifts the holds the restore put on when the move was planned, claims the next term for
+/// `me`, and, when `old.id` is named, adds the privacy rules it
 /// sent beside its live copy to the config at `config_path`. A paired old hub is also let show
 /// this HQ there, and with `old.keeps_copy` keep a live copy of it.
 pub(crate) fn take_over(
@@ -75,6 +83,10 @@ pub(crate) fn take_over(
     config_path: &Path,
 ) -> Result<TookOver> {
     moved::keep_this_devices_pairings(db, own)?;
+    if old.planned {
+        db.with_conn(copy_hold::release)?;
+    }
+    let held = db.with_conn(copy_hold::held)?;
     let own_db = Database::open(own).context("reading this phone's own database")?;
     let term = state_of(db)?.term.max(state_of(&own_db)?.term) + 1;
     record(db, term, me)?;
@@ -83,6 +95,8 @@ pub(crate) fn take_over(
         old_hub_may_show: false,
         old_hub_keeps_copy: false,
         rules_carried: false,
+        connections_held: held.connections,
+        keys_held: held.agent_keys,
     };
     if let Some(id) = old.id {
         let id = id.trim().to_ascii_lowercase();
@@ -240,6 +254,7 @@ mod tests {
         let old = OldHub {
             id: Some(&hub),
             keeps_copy: true,
+            planned: false,
         };
         let done = take_over(&restored, &own_path, &me, old, &config).unwrap();
         assert_eq!(done.term, 4);
@@ -252,5 +267,67 @@ mod tests {
         assert_eq!(written.egress.rules, ["Finances = local"]);
         // The old hub, still at term 1, sees a newer claim by the new one.
         assert_eq!(newer_claim(&state(1), &me, &says(4, &me)), Some(4));
+    }
+
+    /// One connected app, made the way the consent page makes it.
+    fn connect(db: &Database) {
+        use hq_db::mcp_connector::{self as store, Approval, GrantScope, NewRequest, Pending};
+        let (client_id, redirect_uri) = (
+            "https://example.com/client.json",
+            "https://example.com/callback",
+        );
+        db.with_conn(|c| {
+            let now = 1_800_000_000;
+            store::arm(c, now + 60)?;
+            let request = NewRequest {
+                client_id,
+                client_name: "Invented client",
+                redirect_uri,
+                state: None,
+                code_challenge: "challenge",
+                resource: "https://hq.example.com/mcp",
+                scope: "hq",
+            };
+            let Pending::Created(id) = store::create_request(c, &request, "binder", now)? else {
+                panic!("the window is open");
+            };
+            let Approval::Issued { code, .. } =
+                store::approve_request(c, &id, "binder", GrantScope::Full, "Invented", now)?
+            else {
+                panic!("approved");
+            };
+            let exchange = store::CodeExchange {
+                code: &code,
+                client_id,
+                redirect_uri,
+                challenge: "challenge",
+                resource: None,
+            };
+            store::redeem_code(c, &exchange, now)?.expect("tokens");
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn a_planned_move_brings_connections_back_and_an_unplanned_one_leaves_them_held() {
+        let dir = tempfile::tempdir().unwrap();
+        let (hub, me) = ("ab".repeat(32), "cd".repeat(32));
+        let own_path = dir.path().join("own.db");
+        drop(Database::open(&own_path).unwrap());
+        for (planned, still_held) in [(false, 1), (true, 0)] {
+            let path = dir.path().join(format!("restored-{planned}.db"));
+            let db = Database::open(&path).unwrap();
+            connect(&db);
+            db.with_conn(copy_hold::hold).unwrap();
+            let old = OldHub {
+                id: Some(&hub),
+                keeps_copy: false,
+                planned,
+            };
+            let config = dir.path().join("config.yaml");
+            let done = take_over(&db, &own_path, &me, old, &config).unwrap();
+            assert_eq!(done.connections_held, still_held, "planned: {planned}");
+        }
     }
 }

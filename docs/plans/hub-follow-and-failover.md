@@ -143,6 +143,40 @@ app's stored AI and chat keys are in that phone's Keystore. Other settings, the 
 them, are the new phone's own. The take-over dialog says the first, and says when this phone has no
 AI key of its own.
 
+### What a copy cannot know
+
+A copy is as old as its last round. The owner may have disconnected an app, or revoked or paused an
+agent key, after that, and a database made from the copy still says it is welcome. So **every database
+made from a copy holds what it lets in** (`hq_db::copy_hold`): each connected app and agent key,
+whether it came from `hq restore`, the words take-over or the live copy.
+
+- A held connection's access tokens are refused, and a refresh is answered `503
+  temporarily_unavailable`, not `invalid_grant`, so the app keeps its token and tries again. A held
+  agent key reads as paused.
+- The owner turns each one back on (Activity, Who can get in; Pair a device on a phone; `hq
+  connector resume <id>`). One the owner had disconnected stays off by doing nothing, and can be
+  disconnected there for good.
+- Turning one back on does not bring back extra permission it had (a full pass, a desk grant, reading
+  a computer, an approval not yet used). Those are asked for again.
+- A connection made after the copy is not in it at all, so the app is connected again.
+- A planned move is the one case with nothing to guess: the old hub let go before the copy was
+  taken. The app runs `hq bridge take-over --planned`, which lifts the holds this restore put on.
+  A hold left over from an earlier restore and never answered stays.
+
+**Why not carry the changes instead.** Two other ways were weighed. Sending each connect and revoke
+to the standby as it happens, and keeping an ordered log of changes that the standby replays, both
+narrow the window but neither closes it: when the hub is cut off or dies, a change made on it may
+never arrive, and the standby cannot tell "nothing changed" from "I did not hear". Both also need a
+new channel, an order between two writers and a catch-up after restarts. Holding needs none of that,
+works the same after an interruption or a restart, and errs toward refusing. Its cost is one tap per
+connection after an unplanned move, which is rare.
+
+The old hub is not asked to reconcile when it returns: its database is set aside as before, and what
+the owner decided last on the new hub stands.
+
+Other permissions kept in the database (standing approval rules, sandbox and folder grants, web
+sign-ins) also travel in a copy and are not yet held.
+
 ## 4. How failover decides
 
 Inputs are what already exists: the lease (`hq-lease`: term, 90 second lease, voters), and the

@@ -20,7 +20,8 @@ data class BridgePeer(
 }
 
 /** One client Claude connected as. Times are seconds since 1970. [label] and [client] are text the other side chose: show them, never trust them. */
-data class ConnectorGrant(val id: String, val label: String, val client: String, val scope: String, val lastUsedAt: Long?)
+/** [held]: on hold since HQ was moved or restored, until the owner turns it back on. */
+data class ConnectorGrant(val id: String, val label: String, val client: String, val scope: String, val lastUsedAt: Long?, val held: Boolean = false)
 
 /** What `hq bridge run` says on its standard output, one JSON object per line. */
 sealed interface BridgeEvent {
@@ -93,6 +94,7 @@ sealed interface BridgeEvent {
     data class ConnectorArmed(val until: Long) : BridgeEvent
     data object ConnectorDisarmed : BridgeEvent
     data class ConnectorRevoked(val id: String, val changed: Boolean) : BridgeEvent
+    data class ConnectorResumed(val id: String, val changed: Boolean) : BridgeEvent
     data class ConnectorOff(val revoked: Int) : BridgeEvent
     /** A paired phone was added to or removed from the phones that may show this HQ. HQ reads the list when it starts, so [restart] asks the app to start it again. */
     data class FollowAllowed(val id: String, val allow: Boolean, val restart: Boolean) : BridgeEvent
@@ -168,6 +170,7 @@ object BridgeWire {
             "connector_armed" -> BridgeEvent.ConnectorArmed(o.optLong("until"))
             "connector_disarmed" -> BridgeEvent.ConnectorDisarmed
             "connector_revoked" -> BridgeEvent.ConnectorRevoked(o.optString("id"), o.optBoolean("changed"))
+            "connector_resumed" -> BridgeEvent.ConnectorResumed(o.optString("id"), o.optBoolean("changed"))
             "connector_off" -> BridgeEvent.ConnectorOff(o.optInt("revoked"))
             "edge_forgotten" -> BridgeEvent.EdgeForgotten(o.optBoolean("changed"))
             "site" -> BridgeEvent.Site(o.optBoolean("on"), o.optString("domain"), o.optInt("port"), o.optBoolean("restart"))
@@ -198,7 +201,7 @@ object BridgeWire {
 
     private fun grants(a: JSONArray?): List<ConnectorGrant> = (0 until (a?.length() ?: 0)).mapNotNull { i ->
         val g = a?.optJSONObject(i) ?: return@mapNotNull null
-        ConnectorGrant(g.optString("id"), g.optString("label"), g.optString("client"), g.optString("scope"), g.longOrNull("last_used_at"))
+        ConnectorGrant(g.optString("id"), g.optString("label"), g.optString("client"), g.optString("scope"), g.longOrNull("last_used_at"), g.optBoolean("held"))
     }
 
     private fun JSONObject.stringOrNull(name: String): String? = if (has(name) && !isNull(name)) optString(name) else null
@@ -235,6 +238,7 @@ object BridgeWire {
     fun connectorArm(minutes: Int? = null) = line("connector_arm") { if (minutes != null) put("minutes", minutes) }
     fun connectorDisarm() = line("connector_disarm")
     fun connectorRevoke(id: String) = line("connector_revoke") { put("id", id) }
+    fun connectorResume(id: String) = line("connector_resume") { put("id", id) }
     fun connectorOff() = line("connector_off")
     /** On the phone that holds HQ: let the paired phone [id] show it, or stop letting it. */
     fun followAllow(id: String, allow: Boolean) = line("follow_allow") { put("id", id); put("allow", allow) }

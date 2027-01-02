@@ -167,7 +167,7 @@ export function ReachView({ reach, nowMs, busy, onPause, connections }: ReachVie
                   <span className="block a-cap a-muted">
                     {[scopeTitle(k.can === 'read' ? 'read_only' : k.can), t('act_key_ends', { hint: k.key_hint }), used(k.last_used_at, nowMs)].join(' · ')}
                   </span>
-                  {k.paused && <span className="block a-cap a-warn-t">{t('act_paused')}</span>}
+                  {k.paused && <span className="block a-cap a-warn-t">{t(k.held ? 'act_held' : 'act_paused')}</span>}
                 </div>
                 <button type="button" className="a-btn secondary compact" disabled={busy !== null} aria-busy={busy === k.id || undefined} onClick={() => onPause(k)}>
                   {t(k.paused ? 'act_resume' : 'act_pause')}

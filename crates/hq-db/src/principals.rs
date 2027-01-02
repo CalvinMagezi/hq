@@ -44,6 +44,8 @@ pub struct Principal {
     pub created_at: String,
     pub last_used_at: Option<String>,
     pub revoked_at: Option<String>,
+    /// Waiting for the owner after a restore (`crate::copy_hold`). Its state reads as paused.
+    pub held: bool,
 }
 
 /// A principal and the key it was made with. The key exists only in this value.
@@ -78,8 +80,10 @@ fn new_key() -> String {
     )
 }
 
-const COLS: &str =
-    "id, label, vendor, surface, profile, key_hint, state, created_at, last_used_at, revoked_at";
+/// A held agent reads as paused, so everything that stops a paused key stops it.
+const COLS: &str = "id, label, vendor, surface, profile, key_hint, \
+     CASE WHEN hold IS NOT NULL AND state = 'active' THEN 'paused' ELSE state END AS state, \
+     created_at, last_used_at, revoked_at, hold IS NOT NULL";
 
 fn row(r: &Row<'_>) -> rusqlite::Result<Principal> {
     Ok(Principal {
@@ -93,6 +97,7 @@ fn row(r: &Row<'_>) -> rusqlite::Result<Principal> {
         created_at: r.get(7)?,
         last_used_at: r.get(8)?,
         revoked_at: r.get(9)?,
+        held: r.get(10)?,
     })
 }
 
@@ -237,12 +242,25 @@ pub fn pause_all(conn: &Connection) -> Result<usize> {
     )?)
 }
 
-/// Let a paused agent call again. A revoked one stays revoked.
+/// Let a paused or held agent call again. A revoked one stays revoked.
 pub fn resume(conn: &Connection, id: &str) -> Result<bool> {
-    Ok(conn.execute(
-        "UPDATE principals SET state = 'active' WHERE id = ?1 AND state = 'paused'",
-        params![id],
-    )? > 0)
+    crate::write_tx::atomically(conn, "resume_agent", || {
+        let held: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM principals
+              WHERE id = ?1 AND hold IS NOT NULL AND state != 'revoked')",
+            params![id],
+            |r| r.get(0),
+        )?;
+        let changed = conn.execute(
+            "UPDATE principals SET state = 'active', hold = NULL
+              WHERE id = ?1 AND (state = 'paused' OR (state = 'active' AND hold IS NOT NULL))",
+            params![id],
+        )?;
+        if held && changed > 0 {
+            crate::copy_hold::resumed_agent(conn, id, chrono::Utc::now().timestamp())?;
+        }
+        Ok(changed > 0)
+    })
 }
 
 /// End the agent for good: its key stops working and cannot be revived.

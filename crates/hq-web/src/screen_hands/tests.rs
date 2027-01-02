@@ -178,6 +178,7 @@ fn letting_something_in_is_stopped_and_taking_it_back_is_not() {
         ("post", "/api/oauth/requests/{id}/approve"),
         ("post", "/api/oauth/connector/arm"),
         ("post", "/api/oauth/grants/{id}/scope"),
+        ("post", "/api/oauth/grants/{id}/resume"),
         ("post", "/api/sandbox-grants/profile"),
         ("post", "/api/settings/cards/{id}"),
         ("post", "/api/chat-apps/{platform}/pair"),

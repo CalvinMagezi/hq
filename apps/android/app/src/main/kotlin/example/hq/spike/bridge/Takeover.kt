@@ -27,6 +27,10 @@ sealed interface TakeoverOutcome {
  * The restored copy is the other phone's, so `hq bridge take-over` first puts this phone's own pairings back into it, claims the next
  * term, and lets that phone show this HQ. When that phone is heard from again it sees the newer term and turns its own HQ down
  * ([Handover.stepAside]). Until then it may still be running, so the screen says to use this only when it is off.
+ *
+ * A copy cannot know what the owner disconnected after it was made, so restoring one puts every connected app and agent key on
+ * hold until they are turned back on. A planned move is the exception ([run] with `planned`): the other phone let go before the
+ * copy was taken, so `--planned` lifts those holds.
  */
 object Takeover {
     private const val WARM = "warm"
@@ -115,17 +119,18 @@ object Takeover {
     }
 
     /** The command that makes the restored folder this phone's own, run before it replaces the vault. It names folders and ids only. */
-    internal fun claimArgs(lib: String, vault: String, hub: String?, keepCopy: Boolean = false): List<String> =
+    internal fun claimArgs(lib: String, vault: String, hub: String?, keepCopy: Boolean = false, planned: Boolean = false): List<String> =
         listOf(lib, "bridge", "take-over", "--from", vault) +
             (if (hub != null) listOf("--hub", hub) else emptyList()) +
-            (if (hub != null && keepCopy) listOf("--keep-copy") else emptyList())
+            (if (hub != null && keepCopy) listOf("--keep-copy") else emptyList()) +
+            (if (planned) listOf("--planned") else emptyList())
 
     /** Keeps this phone's pairings in [restored] and claims the next term. Null when it worked, otherwise why not. */
-    private fun claim(app: Context, restored: File, hub: String?, keepCopy: Boolean = false): String? {
+    private fun claim(app: Context, restored: File, hub: String?, keepCopy: Boolean = false, planned: Boolean = false): String? {
         val home = File(app.filesDir, "hqhome")
         val lib = example.hq.spike.engine.HqBinary.current(app)
         val output = File(app.cacheDir, "takeover-output.txt")
-        val pb = ProcessBuilder(claimArgs(lib.path, File(home, ".vault").path, hub, keepCopy)).redirectErrorStream(true).redirectOutput(output)
+        val pb = ProcessBuilder(claimArgs(lib.path, File(home, ".vault").path, hub, keepCopy, planned)).redirectErrorStream(true).redirectOutput(output)
         pb.environment().apply {
             clear()
             putAll(RestoreLogic.env(home.path, app.cacheDir.path, File(home, "config.yaml").path, System.getenv("ANDROID_ROOT"), System.getenv("ANDROID_DATA")))
@@ -150,11 +155,12 @@ object Takeover {
         }
     }
 
-    suspend fun run(context: Context, words: String): TakeoverOutcome {
+    /** [planned] only when the other phone let go and the copy just fetched from it is the one taken over from. */
+    suspend fun run(context: Context, words: String, planned: Boolean = false): TakeoverOutcome {
         val copy = newestCopy(context) ?: return TakeoverOutcome.Failed("No copy of that HQ has arrived on this phone yet.")
         val app = context.applicationContext
         val hub = BridgeSupervisor.followTarget(app)
-        return finish(context, Restore.run(context, Uri.fromFile(copy), BackupSecret.Words(words)) { restored -> claim(app, restored, hub) })
+        return finish(context, Restore.run(context, Uri.fromFile(copy), BackupSecret.Words(words)) { restored -> claim(app, restored, hub, planned = planned) })
     }
 
     /** Takes over from the live copy, with nothing to type. */

@@ -162,6 +162,7 @@ object BridgeSupervisor {
     fun armConnector(): Boolean = send(BridgeWire.connectorArm())
     fun disarmConnector(): Boolean = send(BridgeWire.connectorDisarm())
     fun revokeGrant(id: String): Boolean = send(BridgeWire.connectorRevoke(id))
+    fun resumeGrant(id: String): Boolean = send(BridgeWire.connectorResume(id))
     /** Disconnects every client, then switches the connector off in the config. */
     fun turnConnectorOff(): Boolean = send(BridgeWire.connectorOff()) && send(BridgeWire.connectorDisable())
     fun refreshEdge(): Boolean = send(BridgeWire.edgeStatus())

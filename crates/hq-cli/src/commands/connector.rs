@@ -4,7 +4,7 @@
 use anyhow::{Result, bail};
 use clap::Subcommand;
 use hq_core::config::HqConfig;
-use hq_db::mcp_connector as store;
+use hq_db::{copy_hold, mcp_connector as store};
 use std::io::Write;
 
 const DEFAULT_ARM_MINUTES: i64 = 10;
@@ -28,6 +28,9 @@ pub enum ConnectorAction {
     },
     /// Disconnect one client by grant id
     Revoke { id: String },
+    /// Turn back on a connection that is on hold because HQ was moved or restored from a copy.
+    /// Any extra permission it had, such as a running full pass, is not brought back
+    Resume { id: String },
     /// Disconnect every client and close the window
     Off,
     /// The newest calls connected clients made: tool, outcome and time, never the arguments
@@ -120,6 +123,13 @@ fn run_with_output(
                 bail!("no live grant {id}; `hq connector grants` lists them");
             }
             writeln!(out, "Revoked {id}.")?;
+            Ok(())
+        }
+        ConnectorAction::Resume { id } => {
+            if !db.with_conn(|c| copy_hold::resume_grant(c, &id, now))? {
+                bail!("no held grant {id}; `hq connector grants` lists them");
+            }
+            writeln!(out, "{id} can use HQ again.")?;
             Ok(())
         }
         ConnectorAction::Log { grant, limit } => {
@@ -268,6 +278,10 @@ fn grants(db: &hq_db::Database, all: bool, now: i64, out: &mut dyn Write) -> Res
                 "revoked {} ({})",
                 super::own_clock_secs(*at),
                 reason.as_deref().unwrap_or("no reason")
+            ),
+            (None, _) if g.held => format!(
+                "on hold since HQ was moved or restored (`hq connector resume {}`)",
+                g.id
             ),
             (None, _) => "stays connected until you disconnect it".to_string(),
         };
