@@ -54,7 +54,8 @@ pub use host::{Joiner, OpenTicket, PairRequest, PairingSpec, Registrar, Tuning};
 pub use iroh::{EndpointId, RelayMode, endpoint::Connection};
 pub use join::{JoinOptions, JoinResult, Joined};
 pub use services::{
-    ForwardListener, ForwardOptions, SVC_ALPN, ServiceSwitch, Services, open_service, run_forward,
+    ForwardListener, ForwardOptions, LinkNow, LinkProbe, SVC_ALPN, ServiceSwitch, Services,
+    open_service, run_forward, run_forward_probed,
 };
 pub use setup::{Role, SETUP_ALPN, SetupConfig, SetupOutcome};
 pub use ticket::{LINK_SCHEME, Purpose, Ticket};
