@@ -267,6 +267,8 @@ pub(super) const BY_ACTION: &[(&str, &str, &str)] = &[
     ("task_overview", "", "tasks_checked"),
     ("task_inbox", "", "tasks_checked"),
     ("task_pickup", "", "tasks_checked"),
+    ("task_job", "get", "tasks_checked"),
+    ("task_job", "", "tasks_updated"),
     ("work_board", "", "board_looked"),
     ("task_verify", "", "task_verified"),
     ("task_heartbeat", "", "tasks_updated"),

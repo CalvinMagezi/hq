@@ -34,6 +34,7 @@ pub mod context_audit;
 pub mod context_grants;
 pub mod copilot_usage_samples;
 pub mod copy_hold;
+mod copy_reset;
 pub mod daemon_jobs;
 pub mod desk_caps;
 pub mod desk_grants;

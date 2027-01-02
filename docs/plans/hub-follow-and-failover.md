@@ -176,8 +176,12 @@ connection after an unplanned move, which is rare.
 The old hub is not asked to reconcile when it returns: its database is set aside as before, and what
 the owner decided last on the new hub stands.
 
-Other permissions kept in the database (standing approval rules, sandbox and folder grants, web
-sign-ins) also travel in a copy and are not yet held.
+**Standing permissions are ended, not held.** Learned approval rules, command, folder and sandbox
+grants, job cards, charters, skip permissions, computer-reading and desk grants, full passes, trusted
+and always-fetched sites, unused approvals and sandbox-off approvals are all cleared by the same step
+(`copy_reset`), and HQ asks again when it needs one. There is no button to turn them back on: giving
+one again is the ordinary card. A planned move keeps them. Web sign-ins, pairings (replaced by the
+take-over anyway) and helpers' own tokens are left as they were.
 
 ## 4. How failover decides
 

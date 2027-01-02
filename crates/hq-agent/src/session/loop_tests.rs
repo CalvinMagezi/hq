@@ -3408,6 +3408,11 @@ fn routes_session(replies: Vec<BufferedReply>) -> (AgentSession, Arc<hq_db::Data
             "Add an event to the calendar",
             Ends::Well,
         ),
+        (
+            "calendar_event_list",
+            "List the events on the calendar",
+            Ends::Well,
+        ),
         ("web_fetch", "Fetch a web page", Ends::Well),
         ("loaded_ok", "Example", Ends::Well),
         ("loaded_error", "Example", Ends::WithError),
@@ -3484,7 +3489,9 @@ async fn every_call_records_how_the_tool_was_come_to_and_how_it_ended() {
     let (mut agent, db) = routes_session(vec![
         run("email_send"),
         step("tool_search", serde_json::json!({"query": "calendar"})),
+        // One search, two matches: both count as searched.
         run("calendar_event_create"),
+        run("calendar_event_list"),
         run("web_fetch"),
         step("loaded_ok", serde_json::json!({})),
         step("loaded_error", serde_json::json!({})),
@@ -3497,6 +3504,7 @@ async fn every_call_records_how_the_tool_was_come_to_and_how_it_ended() {
 
     let expected = [
         ("calendar_event_create", "searched", "ok"),
+        ("calendar_event_list", "searched", "ok"),
         ("email_send", "ready", "ok"),
         ("loaded_error", "loaded", "failed"),
         ("loaded_ok", "loaded", "ok"),

@@ -621,7 +621,7 @@ impl HqTool for TaskClaimTool {
         let ttl = ttl_secs(&settings);
         let no_ref = session_ref.trim().is_empty();
         let quiet = quiet_arg(&args);
-        let (claimed, resume, goal) = self
+        let (claimed, resume, goal, job) = self
             .db
             .call_waiting(hq_db::pool::INTERACTIVE_WAIT, move |c| {
                 let who = t::LeaseIdentity {
@@ -652,12 +652,16 @@ impl HqTool for TaskClaimTool {
                 }
                 let resume = t::latest_checkpoint(c, &claimed.task.id)?;
                 let goal = hq_db::goals::claim_context(c, &claimed.task.id)?;
-                Ok((claimed, resume, goal))
+                let job = t::job_view(c, &claimed.task.id)?;
+                Ok((claimed, resume, goal, job))
             })
             .await?;
         let mut reply = claim_response(&claimed, resume.as_ref(), &settings, scoped);
         if let Some(goal) = goal {
             reply["goal"] = goal;
+        }
+        if let Some(job) = job {
+            reply["job"] = super::tools_job::job_json(&job, scoped);
         }
         if no_ref {
             add_warning(&mut reply, NO_SESSION_REF.to_string());
@@ -843,17 +847,21 @@ impl HqTool for TaskNextTool {
                         }
                         let resume = t::latest_checkpoint(c, &claimed.task.id)?;
                         let goal = hq_db::goals::claim_context(c, &claimed.task.id)?;
-                        Ok(Some((claimed, resume, goal)))
+                        let job = t::job_view(c, &claimed.task.id)?;
+                        Ok(Some((claimed, resume, goal, job)))
                     }
                     None => Ok(None),
                 })
             })
             .await?;
         Ok(match picked {
-            Some((claimed, resume, goal)) => {
+            Some((claimed, resume, goal, job)) => {
                 let mut reply = claim_response(&claimed, resume.as_ref(), &settings, scoped);
                 if let Some(goal) = goal {
                     reply["goal"] = goal;
+                }
+                if let Some(job) = job {
+                    reply["job"] = super::tools_job::job_json(&job, scoped);
                 }
                 reply
             }

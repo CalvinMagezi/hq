@@ -646,8 +646,12 @@ pub(crate) const OFFERABLE: &str = "NOT EXISTS (\
                  WHERE x.goal_id = g.id AND x.item = 1 AND x.dropped = 0 AND y.archived_at IS NULL \
                  AND y.status IN ('in_progress', 'ready_for_review', 'complete')) >= 5)))";
 
-/// Why this task may not be started now, or `None`. Only goal tasks are ever refused here.
+/// Why this task may not be started now, or `None`: a goal's rules, or a job that is waiting
+/// (`crate::tasks::job_refusal`).
 pub fn claim_refusal(conn: &Connection, task_id: &str) -> Result<Option<String>> {
+    if let Some(why) = crate::tasks::job_refusal(conn, task_id)? {
+        return Ok(Some(why));
+    }
     let Some(gt) = task(conn, task_id)? else {
         return Ok(None);
     };

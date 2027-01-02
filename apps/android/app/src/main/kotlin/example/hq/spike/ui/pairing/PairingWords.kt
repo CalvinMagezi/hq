@@ -126,12 +126,12 @@ object PairingWords {
     const val MOVE_START = "Starting the move."
     const val TAKEOVER_BUTTON = "Make this phone the HQ"
     const val TAKEOVER_TITLE = "Make this phone the HQ?"
-    const val TAKEOVER_WARNING = "This replaces what is on this phone with the last copy it holds of that HQ, and then runs HQ here. Anything written there after that copy stays on that phone. Do it when the other phone is off: if it is still running, it turns its HQ down when it next hears from this one. Connected apps such as Claude stay on hold until you turn them back on. Type the seven backup words to open the copy. They are used once and not kept."
+    const val TAKEOVER_WARNING = "This replaces what is on this phone with the last copy it holds of that HQ, and then runs HQ here. Anything written there after that copy stays on that phone. Do it when the other phone is off: if it is still running, it turns its HQ down when it next hears from this one. Connected apps such as Claude stay on hold until you turn them back on, and HQ asks again before doing what you had always allowed. Type the seven backup words to open the copy. They are used once and not kept."
     const val TAKEOVER_HINT = "Seven backup words"
 
     /** The take-over dialog when this phone keeps a live copy: nothing to type. */
     fun liveTakeOverWarning(atMs: Long, nowMs: Long): String =
-        "This replaces what is on this phone with the live copy it keeps of that HQ, ${liveAge(atMs, nowMs)}, and then runs HQ here. Anything written there after that stays on that phone. Do it when the other phone is off: if it is still running, it turns its HQ down when it next hears from this one. Once it is back, it keeps a live copy of this one. Connected apps such as Claude stay on hold until you turn them back on."
+        "This replaces what is on this phone with the live copy it keeps of that HQ, ${liveAge(atMs, nowMs)}, and then runs HQ here. Anything written there after that stays on that phone. Do it when the other phone is off: if it is still running, it turns its HQ down when it next hears from this one. Once it is back, it keeps a live copy of this one. Connected apps such as Claude stay on hold until you turn them back on, and HQ asks again before doing what you had always allowed."
 
     const val MOVE_LEAVES_LOCKBOX = "Logins and keys in the Lockbox stay on that phone."
     const val NO_AI_KEY = "This phone has no AI key of its own, so HQ may not be able to answer here until you add one in Settings."
