@@ -1565,6 +1565,10 @@
     <string name="mirror_note">This is HQ on your phone, shown on this device.</string>
     <string name="mirror_leave">Use this device\'s own HQ</string>
     <string name="mirror_reload">Reload</string>
+    <string name="mirror_link_direct">Connection: direct to your phone, %1$s ms.</string>
+    <string name="mirror_link_relay">Connection: through a relay, %1$s ms.</string>
+    <string name="mirror_link_none">Not connected to your phone right now.</string>
+    <string name="mirror_link_heard">Not connected to your phone. Last reached %1$s min ago.</string>
     <string name="hub_notif_needs_title">Needs you on this computer</string>
     <string name="hub_notif_needs_body">AgentHQ shows a notice on this computer. Small requests can be answered there.</string>
     <string name="hub_wait_helper">A helper is waiting for you</string>

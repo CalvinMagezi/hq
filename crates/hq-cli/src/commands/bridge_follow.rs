@@ -158,6 +158,22 @@ pub(super) fn allow_in(path: &Path, peer: &str) -> Result<bool> {
 const MAX_WAIT: Duration = Duration::from_secs(120);
 /// Between two asks while the hub has not listed this phone yet.
 const ASK_PAUSE: Duration = Duration::from_secs(3);
+/// The loopback port the shown HQ is reached on. It stays the same from one start to the next
+/// because the web view files everything it keeps (the saved copy, the app's own files) under the
+/// address with its port: a new port each start threw that away and fetched it all again.
+const FOLLOW_PORT: u16 = 47470;
+
+/// Listens on `preferred`, or on any free port when something else has it. The app takes the port
+/// from `follow_given`, so a different one only costs the saved copy.
+async fn listen_on(preferred: u16) -> std::io::Result<tokio::net::TcpListener> {
+    match tokio::net::TcpListener::bind(("127.0.0.1", preferred)).await {
+        Ok(listener) => Ok(listener),
+        Err(e) => {
+            tracing::warn!("follow port {preferred} is not free ({e}); using another");
+            tokio::net::TcpListener::bind(("127.0.0.1", 0)).await
+        }
+    }
+}
 
 impl Control {
     /// Lets a paired phone show this HQ, or stops letting it. Takes effect when HQ restarts.
@@ -336,14 +352,22 @@ impl Control {
                 Err(e) => return Err(e),
             }
         };
-        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await?;
+        // An earlier ask in this run still holds the port: end it and wait until it has let go.
+        let old = self.slots.lock().unwrap().follow.take();
+        if let Some(old) = old {
+            old.abort();
+            let _ = old.await;
+        }
+        let listener = listen_on(FOLLOW_PORT).await?;
         let port = listener.local_addr()?.port();
-        let task = tokio::spawn(hq_bridge::run_forward(
+        let probe = hq_bridge::LinkProbe::default();
+        let task = tokio::spawn(hq_bridge::run_forward_probed(
             self.bridge.dialer(),
             peer,
             WEB.to_string(),
             listener,
             Default::default(),
+            probe.clone(),
         ));
         {
             let mut slots = self.slots.lock().unwrap();
@@ -351,6 +375,7 @@ impl Control {
                 old.abort();
             }
             slots.grant = Some((port, grant.web_token.clone()));
+            slots.link = Some(probe);
         }
         self.start_standby(peer_key.clone());
         self.start_hub_watch(peer_key);
@@ -374,6 +399,7 @@ impl Control {
         let (task, ask) = {
             let mut slots = self.slots.lock().unwrap();
             slots.grant = None;
+            slots.link = None;
             if let Some(watch) = slots.watch.take() {
                 watch.abort();
             }
@@ -417,6 +443,18 @@ mod tests {
         );
         assert_eq!(changed_list(&two, &a, false).unwrap(), vec![b.clone()]);
         assert!(changed_list(&[], &a, false).unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_follow_port_is_the_same_next_time_and_a_taken_one_is_worked_around() {
+        // A port that was free a moment ago stands in for the fixed one, so the test owns it.
+        let first = listen_on(0).await.unwrap();
+        let port = first.local_addr().unwrap().port();
+        let other = listen_on(port).await.unwrap();
+        assert_ne!(other.local_addr().unwrap().port(), port);
+        drop(first);
+        let again = listen_on(port).await.unwrap();
+        assert_eq!(again.local_addr().unwrap().port(), port);
     }
 
     #[test]

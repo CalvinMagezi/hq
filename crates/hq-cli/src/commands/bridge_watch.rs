@@ -11,7 +11,10 @@
 //! loop that would add the Mac or the edge as tie-breakers is `docs/techdebt/hub-lease-not-started.md`.
 
 use super::Control;
-use hq_bridge::state::{State, fetch_state};
+use hq_bridge::{
+    LinkNow,
+    state::{State, fetch_state},
+};
 use hq_lease::failover::{Decision, HubView, Inputs, Power, Tiebreak, Why, decide};
 use serde_json::json;
 use std::sync::{Arc, Weak};
@@ -19,6 +22,8 @@ use std::time::Duration;
 
 /// How often the hub is asked how it is.
 const EVERY: Duration = Duration::from_secs(20);
+/// The first look comes sooner, so the app can say how it is connected while the screen is still new.
+const FIRST: Duration = Duration::from_secs(3);
 
 /// What the owner is advised to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -157,9 +162,15 @@ impl Control {
 
 async fn run(control: Weak<Control>, peer: String) {
     let mut watcher = Watcher::new(now_ms());
+    let mut pause = FIRST;
     loop {
-        tokio::time::sleep(EVERY).await;
+        tokio::time::sleep(pause).await;
+        pause = EVERY;
         let Some(c) = control.upgrade() else { return };
+        let link = c.slots.lock().unwrap().link.clone();
+        if let Some(link) = link {
+            c.emit(link_event(&link.now())).await;
+        }
         if let Ok(hub) = fetch_state(&c.bridge, &peer).await {
             watcher.heard(now_ms(), hub);
         }
@@ -177,6 +188,22 @@ async fn run(control: Weak<Control>, peer: String) {
         };
         c.emit(event).await;
     }
+}
+
+/// `follow_link`: how the shown HQ is reached, in the words `ping` uses.
+fn link_event(link: &LinkNow) -> serde_json::Value {
+    let path = match (link.direct, link.rtt_ms) {
+        (true, _) => "direct",
+        (false, Some(_)) => "relay",
+        (false, None) => "none",
+    };
+    json!({
+        "event": "follow_link",
+        "path": path,
+        "relay": link.relay,
+        "rtt_ms": link.rtt_ms,
+        "heard_secs": link.heard_secs,
+    })
 }
 
 #[cfg(test)]
@@ -198,6 +225,19 @@ mod tests {
             battery_percent: Some(80),
             on_charger: Some(true),
         }
+    }
+
+    #[test]
+    fn the_link_is_told_as_a_path_or_none() {
+        let mut link = LinkNow::default();
+        assert_eq!(link_event(&link)["path"], "none");
+        link.rtt_ms = Some(340);
+        link.relay = Some("relay.example.com".into());
+        assert_eq!(link_event(&link)["path"], "relay");
+        assert_eq!(link_event(&link)["relay"], "relay.example.com");
+        link.direct = true;
+        link.relay = None;
+        assert_eq!(link_event(&link)["path"], "direct");
     }
 
     #[test]

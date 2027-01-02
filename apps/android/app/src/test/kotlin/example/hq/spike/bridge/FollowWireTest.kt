@@ -40,6 +40,14 @@ class FollowWireTest {
         assertFalse(showing.toString().contains("web-secret"))
     }
 
+    @Test fun howTheHubIsReachedIsKeptUntilItIsNoLongerShown() {
+        val e = BridgeWire.parse("""{"event":"follow_link","path":"relay","relay":"relay.example.com","rtt_ms":340,"heard_secs":null}""")
+        assertEquals(BridgeEvent.FollowLink("relay", 340, null), e)
+        val showing = fold(e!!)
+        assertEquals(e, showing.link)
+        assertNull(fold(BridgeEvent.FollowStopped(true), from = showing).link)
+    }
+
     @Test fun anAnswerThatFailsEndsTheAsking() {
         val s = fold(
             BridgeEvent.Failed("follow_request", "that device has not agreed to show its HQ here yet"),

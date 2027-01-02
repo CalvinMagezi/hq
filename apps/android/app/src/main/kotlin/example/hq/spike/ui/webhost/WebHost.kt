@@ -76,6 +76,13 @@ object WebHost {
      */
     const val MIRROR_SCRIPT = "sessionStorage.setItem('hq-mirror','1');sessionStorage.setItem('hq-mirror-talk','1')"
 
+    /** Tells the mirrored page how this device reaches that HQ (`lib/mirror.ts`, `useMirrorLink`). */
+    fun linkScript(path: String, rttMs: Long?, heardSecs: Long?): String {
+        val known = if (path == "direct" || path == "relay") path else "none"
+        val json = """{"path":"$known","rtt_ms":$rttMs,"heard_secs":$heardSecs}"""
+        return "sessionStorage.setItem('hq-mirror-link', ${jsString(json)});window.dispatchEvent(new Event('hq-mirror-link'))"
+    }
+
     /** Leaves words for the mirrored page's chat box (`lib/mirror.ts`); the page takes them once. */
     fun wordsScript(words: String): String = "sessionStorage.setItem('hq-mirror-words', ${jsString(words)})"
 
