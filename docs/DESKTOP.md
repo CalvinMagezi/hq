@@ -506,7 +506,7 @@ as annotations and to the job summary, so they can be read on the run page.
 |---|---|
 | Free disk figure | Shown as not known |
 | Which `hq` program the app runs | Refused unless it sits in Program Files or your own profile (no mode bits to read; the check is by folder). Any other folder is refused |
-| Found programs for helpers | Looked up with `.exe`; a helper runs only from an owner folder, and nothing runs in a sandbox, so its version stays unknown |
+| Helpers' versions | Not read: there is no sandbox to run a program in on Windows, so the version stays unknown. Programs are looked up with `.exe` |
 | Terminal host | Refused with a message; the terminals need Mac or Linux for now. HQ itself runs in WSL2 (`docs/WINDOWS.md`) |
 | Opening a sign-in page | Through the system's URL handler, with no shell; only `https` addresses on the helper's own site |
 | Copying a sign-in link | Through `clip.exe` |
