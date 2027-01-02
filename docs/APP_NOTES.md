@@ -16,7 +16,8 @@ routes and nothing else in HQ: no chat, no tasks, no tools, no other note.
 Settings, Apps that read notes. Give the app a name, tick the folders it may read, and choose the
 folder it saves into (`Notebooks/Inbox/<name>` unless you change it). HQ shows the key once and
 keeps only its SHA-256. Remove the key there and the app stops at once. Notes it sent stay. A key
-shown as on hold is refused: remove it and make a new one.
+shown as on hold is refused: remove it and make a new one. Keys go on hold when HQ is started from
+a copy, which cannot know which keys you removed since. A planned move of HQ keeps them.
 
 ## What a key can do
 

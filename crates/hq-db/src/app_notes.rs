@@ -1,5 +1,5 @@
 //! Keys for apps that read notes, and what those apps sent (`docs/APP_NOTES.md`,
-//! `sql/306_app_notes.sql`). A key is its own kind of credential: it is not a web sign-in, so no
+//! `sql/307_app_notes.sql`). A key is its own kind of credential: it is not a web sign-in, so no
 //! other route takes it. The database keeps only its SHA-256.
 
 use anyhow::Result;
@@ -134,7 +134,18 @@ pub fn list(conn: &Connection) -> Result<Vec<AppKey>> {
 
 /// Removes a key. Returns whether there was one.
 pub fn delete(conn: &Connection, id: &str) -> Result<bool> {
-    Ok(conn.execute("DELETE FROM app_note_keys WHERE id = ?1", [id])? > 0)
+    let held: Option<bool> = conn
+        .query_row(
+            "SELECT hold IS NOT NULL FROM app_note_keys WHERE id = ?1",
+            [id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let removed = conn.execute("DELETE FROM app_note_keys WHERE id = ?1", [id])? > 0;
+    if held == Some(true) {
+        crate::copy_hold::removed_app_key(conn)?;
+    }
+    Ok(removed)
 }
 
 /// The SHA-256 of the key with this id, for the server proof and to check a key. None for a key on

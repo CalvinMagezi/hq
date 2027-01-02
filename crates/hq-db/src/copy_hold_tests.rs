@@ -1,5 +1,6 @@
 use super::*;
 use crate::Database;
+use crate::app_notes;
 use crate::mcp_connector as store;
 use crate::principals::{self, Standing};
 
@@ -143,6 +144,77 @@ fn turning_a_held_connection_back_on_does_not_bring_back_what_it_had_been_allowe
         Ok(())
     })
     .unwrap();
+}
+
+fn app_key(db: &Database) -> (String, String) {
+    let made = db
+        .with_conn(|c| {
+            app_notes::create(
+                c,
+                "Invented drawing app",
+                &["Notebooks/Sketches".to_string()],
+                "Notebooks/Inbox",
+                false,
+                "invented-secret-for-tests-only-00000000",
+                NOW,
+            )
+        })
+        .unwrap();
+    (made.id, made.key)
+}
+
+fn app_gets_in(db: &Database, key: &str) -> bool {
+    db.with_conn(|c| app_notes::verify(c, key, NOW))
+        .unwrap()
+        .is_some()
+}
+
+#[test]
+fn a_hold_stops_an_app_key_until_it_is_removed() {
+    let db = Database::open_memory().unwrap();
+    let (id, key) = app_key(&db);
+    assert!(app_gets_in(&db, &key));
+    let held = db.with_conn(hold).unwrap();
+    assert_eq!(held.app_keys, 1);
+    assert!(held.sentence().starts_with("1 key(s) for apps"));
+    assert!(!app_gets_in(&db, &key));
+    assert_eq!(notices(&db), 1);
+    assert!(db.with_conn(|c| app_notes::delete(c, &id)).unwrap());
+    assert_eq!(notices(&db), 0);
+}
+
+#[test]
+fn a_planned_move_keeps_an_app_key_working() {
+    let db = Database::open_memory().unwrap();
+    let (_, key) = app_key(&db);
+    db.with_conn(hold).unwrap();
+    assert_eq!(db.with_conn(release).unwrap(), Held::default());
+    assert!(app_gets_in(&db, &key));
+    // One already held before the copy was made is not lifted by the next planned move.
+    db.with_conn(hold).unwrap();
+    db.with_conn(hold).unwrap();
+    assert_eq!(db.with_conn(release).unwrap().app_keys, 1);
+    assert!(!app_gets_in(&db, &key));
+}
+
+#[test]
+fn a_restored_file_with_only_an_app_key_is_held() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("vault.db");
+    let conn = Connection::open(&path).unwrap();
+    crate::migrations::run(&conn).unwrap();
+    app_notes::create(
+        &conn,
+        "Invented drawing app",
+        &[],
+        "Notebooks/Inbox",
+        false,
+        "invented-secret-for-tests-only-00000000",
+        NOW,
+    )
+    .unwrap();
+    drop(conn);
+    assert_eq!(hold_file(&path).unwrap().app_keys, 1);
 }
 
 #[test]
