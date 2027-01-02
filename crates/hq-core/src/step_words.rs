@@ -91,6 +91,7 @@ fn plain(tool: &str) -> Option<&'static str> {
         | "task_get"
         | "task_next"
         | "task_related"
+        | "task_unblocks"
         | "task_stale"
         | "task_activity"
         | "task_decisions"

@@ -27,6 +27,7 @@ mod tools_claim;
 mod tools_comment;
 mod tools_graph;
 mod tools_history;
+mod tools_job;
 mod tools_lease;
 mod tools_links;
 mod tools_ops;
@@ -57,6 +58,7 @@ use tools_board::{TaskInboxTool, TaskPickupTool, WorkBoardTool};
 use tools_bulk::{TaskCreateManyTool, TaskUpdateManyTool};
 use tools_comment::*;
 use tools_graph::TaskRelatedTool;
+use tools_job::{TaskJobTool, TaskUnblocksTool};
 pub(crate) use tools_lease::is_outside_agent;
 use tools_lease::*;
 pub use tools_lease::{lease_ttl_secs, task_settings};
@@ -179,6 +181,11 @@ pub(crate) fn build_task_tools(
         }),
         Box::new(update()),
         Box::new(TaskRelatedTool { db: db.clone() }),
+        Box::new(TaskJobTool {
+            settings: settings.clone(),
+            db: db.clone(),
+        }),
+        Box::new(TaskUnblocksTool { db: db.clone() }),
         Box::new(tools_ops::TaskOverviewTool { db: db.clone() }),
         Box::new(TaskDeleteTool {
             settings: settings.clone(),
@@ -269,6 +276,8 @@ mod board_tests;
 mod compact_tests;
 #[cfg(test)]
 mod field_ledger_tests;
+#[cfg(test)]
+mod job_tool_tests;
 #[cfg(test)]
 mod org_tests;
 #[cfg(test)]

@@ -163,6 +163,7 @@ pub mod stop;
 pub mod stop_everything;
 pub mod suite;
 pub mod task;
+pub mod task_job;
 pub mod tasks;
 pub mod tiny;
 pub mod tools;

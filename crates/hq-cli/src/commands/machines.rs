@@ -208,7 +208,7 @@ fn read_plan(file: &Path) -> Result<Plan> {
 }
 
 /// Every machine HQ knows as an advertisement, from the registry alone: no machine is asked.
-fn advertisements(db: &Database) -> Result<Vec<Advertisement>> {
+pub(super) fn advertisements(db: &Database) -> Result<Vec<Advertisement>> {
     let running = db.with_conn(hq_db::harness_sessions_registry::count_active_by_host)?;
     let phone = hq_tools::machines::on_phone_hub();
     Ok(hq_tools::machines::listed(db, phone)

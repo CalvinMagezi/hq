@@ -197,9 +197,9 @@ reason = "`startable` is a literal FROM/WHERE shared by the count and the page."
 
 [[allow]]
 file = "crates/hq-db/src/tasks/queue.rs"
-id = "c72e208cbfd4"
+id = "e00068cd4022"
 kind = "fragment"
-reason = "`status` is a literal; `quiet` is empty or a literal with the orphan age in seconds, an integer, so it is a number the code made. `NOT_HELD` and the goals `OFFERABLE` are constants and `code_work_sql(\"t\")` is a fixed fragment."
+reason = "`status` is a literal; `quiet` is empty or a literal with the orphan age in seconds, an integer, so it is a number the code made. `NOT_HELD`, `JOB_OFFERABLE` and the goals `OFFERABLE` are constants and `code_work_sql(\"t\")` is a fixed fragment."
 
 [[allow]]
 file = "crates/hq-db/src/tasks/queue.rs"
@@ -518,3 +518,9 @@ file = "crates/hq-web/src/notifications_api/rows.rs"
 id = "670314e0aa24"
 kind = "fragment"
 reason = "`settled_where` answers one of four fixed WHERE clauses for a list's state filter; the filter's own text never reaches it."
+
+[[allow]]
+file = "crates/hq-db/src/tasks/jobs.rs"
+id = "f587b80e7741"
+kind = "fragment"
+reason = "`column` is one of two literals picked by a closed match on the claimer's kind; the token hash or session id itself is bound."
