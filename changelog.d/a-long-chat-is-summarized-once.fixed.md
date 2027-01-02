@@ -1,0 +1,1 @@
+**A very long chat is summarized once, not on every message.** When a chat's recent history was too long for the model, HQ wrote a summary of its older messages again for each new message. It now keeps that summary in memory and uses it while those messages are unchanged, so follow ups send and cost less.

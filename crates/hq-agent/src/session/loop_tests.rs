@@ -212,6 +212,7 @@ impl crate::tools::AgentTool for ContractTool {
 struct NamedTool {
     name: &'static str,
     hint: &'static str,
+    schema: serde_json::Value,
 }
 
 #[async_trait]
@@ -225,7 +226,7 @@ impl crate::tools::AgentTool for NamedTool {
     }
 
     fn parameters(&self) -> serde_json::Value {
-        serde_json::json!({"type": "object"})
+        self.schema.clone()
     }
 
     fn is_read_only(&self) -> bool {
@@ -248,6 +249,14 @@ impl crate::tools::AgentTool for NamedTool {
 fn deferred_catalog_session(
     replies: Vec<BufferedReply>,
 ) -> (AgentSession, Arc<MockProvider>, Arc<hq_db::Database>) {
+    deferred_catalog_session_with(replies, serde_json::json!({"type": "object"}))
+}
+
+/// [`deferred_catalog_session`] with every tool taking `schema`.
+fn deferred_catalog_session_with(
+    replies: Vec<BufferedReply>,
+    schema: serde_json::Value,
+) -> (AgentSession, Arc<MockProvider>, Arc<hq_db::Database>) {
     let provider = Arc::new(MockProvider::new(replies, vec![]));
     let tools: Vec<Box<dyn crate::tools::AgentTool>> = [
         ("office_create", "Make a spreadsheet, document or dashboard"),
@@ -260,7 +269,10 @@ fn deferred_catalog_session(
         ("image_generate", "Make an image from a description"),
     ]
     .into_iter()
-    .map(|(name, hint)| Box::new(NamedTool { name, hint }) as Box<dyn crate::tools::AgentTool>)
+    .map(|(name, hint)| {
+        let schema = schema.clone();
+        Box::new(NamedTool { name, hint, schema }) as Box<dyn crate::tools::AgentTool>
+    })
     .collect();
     let mut registry = crate::governance::ToolGuardian::with_default_mode(
         vec![std::env::current_dir().unwrap()],
@@ -2634,6 +2646,7 @@ async fn the_plan_note_hands_over_the_split_tool_it_names() {
         let split = NamedTool {
             name: "split_work",
             hint: "Split work into parallel jobs",
+            schema: serde_json::json!({"type": "object"}),
         };
         let mut agent = session(provider.clone(), vec![Box::new(split)]);
         agent.tools.lock().await.keep_eager_only(Vec::new());
@@ -3231,6 +3244,8 @@ async fn a_hinted_tool_arrives_ready_to_run_when_the_tool_list_is_held_still() {
             note.content
         );
         assert!(note.content.contains("  schema: {"), "{}", note.content);
+        // The one tool that fits is ready, so nothing in the note says to go and search.
+        assert!(!note.content.contains("tool_search"), "{}", note.content);
     }
     let counts = routing_counts(&db, |c| c.hints_shown == 1 && c.hints_followed == 1).await;
     assert_eq!(
@@ -3238,6 +3253,76 @@ async fn a_hinted_tool_arrives_ready_to_run_when_the_tool_list_is_held_still() {
         (1, 1, 0),
         "{counts:?}"
     );
+}
+
+/// The turn note of the first request, or "" when there is none.
+fn turn_note(provider: &MockProvider) -> String {
+    provider.requests.lock().unwrap()[0]
+        .messages
+        .iter()
+        .find(|m| {
+            m.content
+                .starts_with(crate::session::r#loop::TURN_CONTEXT_HEADER)
+        })
+        .map(|m| m.content.clone())
+        .unwrap_or_default()
+}
+
+#[tokio::test]
+async fn one_message_is_ranked_once() {
+    for stable in [false, true] {
+        let (mut agent, provider, _db) =
+            deferred_catalog_session(vec![BufferedReply::Complete("ok".to_string())]);
+        agent.set_stable_tools(stable);
+        let before = crate::tool_hint::RANKINGS.get();
+
+        agent.prompt("send an email to the landlord").await.unwrap();
+
+        assert_eq!(crate::tool_hint::RANKINGS.get() - before, 1, "{stable}");
+        assert!(turn_note(&provider).contains("email_send"), "{stable}");
+    }
+}
+
+#[tokio::test]
+async fn a_schema_too_big_to_send_ahead_is_left_to_a_search() {
+    let (mut agent, provider, _db) = deferred_catalog_session_with(
+        vec![BufferedReply::Complete("ok".to_string())],
+        serde_json::json!({"type": "object", "description": "x".repeat(5_000)}),
+    );
+    agent.set_stable_tools(true);
+
+    agent.prompt("send an email to the landlord").await.unwrap();
+
+    let note = turn_note(&provider);
+    assert!(
+        note.contains("call tool_search to load): email_send"),
+        "{note}"
+    );
+    assert!(!note.contains("No search needed"), "{note}");
+}
+
+#[tokio::test]
+async fn a_backend_that_runs_no_tools_of_ours_is_not_told_to_search() {
+    let (mut agent, _provider, db) = deferred_catalog_session(vec![]);
+    let backend = Arc::new(ScriptedBackend::new(
+        BackendCapabilities::buffered_cli(),
+        vec![vec![
+            Ok(BackendEvent::Message("ok".into())),
+            Ok(BackendEvent::Done),
+        ]],
+    ));
+    agent.set_backend(backend.clone());
+    let before = crate::tool_hint::RANKINGS.get();
+
+    agent.prompt("send an email to the landlord").await.unwrap();
+
+    assert_eq!(crate::tool_hint::RANKINGS.get(), before);
+    let sent = format!("{:?}", backend.requests.lock().unwrap()[0].messages);
+    assert!(!sent.contains("tool_search"), "{sent}");
+    // Nothing should be written, so there is no write to wait for: give a stray one a moment.
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    let counts = routing_counts(&db, |_| true).await;
+    assert_eq!(counts.hints_shown, 0, "{counts:?}");
 }
 
 #[tokio::test]
