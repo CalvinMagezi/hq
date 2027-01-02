@@ -156,6 +156,7 @@ async fn ask_to_show(
     let canvas = NamedTool {
         name: "canvas",
         hint: "Draw a picture into your reply",
+        schema: serde_json::json!({"type": "object"}),
     };
     let mut agent = session(idle_provider(), vec![Box::new(canvas)]);
     agent.tools.lock().await.keep_eager_only(Vec::new());

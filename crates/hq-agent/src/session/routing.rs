@@ -243,7 +243,11 @@ impl AgentSession {
                 tools.names().any(|n| n == hq_tools::my_tool::TOOL),
             )
         };
-        let names = crate::tool_hint::likely_tools(message, &deferred, &loaded);
+        // A backend with no tools of ours can neither search for a name nor run one.
+        let names = match self.backend.root_capabilities().tools {
+            true => crate::tool_hint::likely_tools(message, &deferred, &loaded),
+            false => Vec::new(),
+        };
         self.last_hinted = names.clone();
         let own = can_run_own
             .then_some(self.telemetry_db.as_ref())
@@ -255,18 +259,14 @@ impl AgentSession {
         // With the tool list held still, a search only hands over a schema. Sending the best
         // match's with its name saves that whole model call.
         let ready = match names.first() {
-            Some(name) if self.stable_tools && self.backend.root_capabilities().tools => {
+            Some(name) if self.stable_tools => {
                 ready_to_run(&*self.tools.lock().await, name).map(|text| (name.clone(), text))
             }
             _ => None,
         };
         let (ready_name, ready) = ready.unzip();
         self.set_ready_hint(ready_name);
-        let found =
-            crate::tool_hint::hint_line(message, &deferred, &loaded).map(|line| match ready {
-                Some(ready) => format!("{line}\n{ready}"),
-                None => line,
-            });
+        let found = crate::tool_hint::hint_lines(&names, ready.as_deref());
         match (found, own) {
             (Some(a), Some(b)) => Some(format!("{a}\n{b}")),
             (a, b) => a.or(b),
