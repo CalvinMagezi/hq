@@ -1,0 +1,15 @@
+[package]
+name = "hq-study"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "A layout study: measured dimensions, proposed alternatives, quantities and costs, with unknowns kept unknown. No HQ dependencies, no network, no clock, no files."
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+hq-canvas = { workspace = true }

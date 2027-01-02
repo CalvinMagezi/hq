@@ -286,6 +286,9 @@ mod tests {
             // agents. `canvas` writes design notes and obeys the folder rules (`VaultWrite`).
             "canvas",
             "canvas_look",
+            // Options compared before building or buying: measurements, quantities and costs in a
+            // design note, under the same folder rules (`VaultWrite`).
+            "layout_study",
             // The owner's keys and sign-ins. Neither answers an outside agent until the owner has
             // tapped a card for that item (`hq_tools::lockbox::door`), and then it only looks.
             "github",

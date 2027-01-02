@@ -26,6 +26,10 @@ Do not draw a list, a single answer, a straight line of three steps, or what a s
 
 For such a picture, `draw` it and answer: it shows in the reply. No `help` for a plain `<flow>` or `<mindmap>`, no `canvas_look` unless findings are listed, no `export`. When the work has a note (a plan, a study), give its `path` so the drawing lives with the words.
 
+## Options with quantities and costs
+
+To compare layouts of something to be built (a pen, a room, a shed) by materials and money, use `layout_study`, not a hand-drawn board: it computes from the dimensions and keeps unknown prices unknown. Call it with `action: help` first.
+
 ## Before drawing
 
 Say to yourself in one line who will look at this and what it must get them to do or understand. A screen that does not answer that is decoration. If the owner's ask does not say, make the most likely reading and name it in your answer.
