@@ -116,16 +116,23 @@ pub fn start_origin(chat: Option<&WatchingChat>) -> &'static str {
 
 /// Refuse a start that would pass the cap on sessions of its origin. The owner's own chats are not capped.
 pub fn check_origin_cap(db: &Arc<Database>, origin: &str) -> Result<()> {
+    db.with_conn(|c| room_for_origin(c, origin))
+}
+
+/// Whether one more session of `origin` fits: those running, and those being started that have
+/// no row yet.
+pub(super) fn room_for_origin(c: &rusqlite::Connection, origin: &str) -> Result<()> {
     let cfg = agent_host_config();
+    let running = |origins: &[&str]| -> Result<i64> {
+        let mut n = super::start_claim::starting(c, origins)?;
+        for origin in origins {
+            n += registry::count_running_with_origin(c, origin)?;
+        }
+        Ok(n)
+    };
     if origin == registry::ORIGIN_CONNECTOR {
-        let running = db.with_conn(|c| {
-            Ok(
-                registry::count_running_with_origin(c, registry::ORIGIN_MCP)?
-                    + registry::count_running_with_origin(c, registry::ORIGIN_CONNECTOR)?,
-            )
-        })?;
         let cap = cfg.mcp_started_session_cap();
-        if running >= cap {
+        if running(&[registry::ORIGIN_MCP, registry::ORIGIN_CONNECTOR])? >= cap {
             bail!(
                 "{cap} sessions started over MCP are already running (agent_host.max_mcp_started_sessions); stop one or ask the owner"
             );
@@ -143,7 +150,7 @@ pub fn check_origin_cap(db: &Arc<Database>, origin: &str) -> Result<()> {
         ),
         _ => return Ok(()),
     };
-    if db.with_conn(|c| registry::count_running_with_origin(c, origin))? >= cap {
+    if running(&[origin])? >= cap {
         bail!(
             "{cap} sessions started this way are already running ({setting}); stop one or ask the owner"
         );
