@@ -1,3 +1,10 @@
+---
+audience: owner
+order: 91
+summary: "Ask which of your devices could take a job, why the others cannot and what would clear it, before anything moves."
+updated: 2027-01-02
+---
+
 # Device capabilities and the placement dry run
 
 Ask where a piece of work could run before you move anything. HQ answers with the computer or
