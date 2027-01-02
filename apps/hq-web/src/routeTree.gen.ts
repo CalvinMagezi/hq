@@ -54,6 +54,7 @@ import { Route as SettingsDataRouteImport } from './routes/settings/data'
 import { Route as SettingsChatRouteImport } from './routes/settings/chat'
 import { Route as SettingsBrowserRouteImport } from './routes/settings/browser'
 import { Route as SettingsBackupRouteImport } from './routes/settings/backup'
+import { Route as SettingsAppsRouteImport } from './routes/settings/apps'
 import { Route as SettingsAccessRouteImport } from './routes/settings/access'
 import { Route as NotesTrashRouteImport } from './routes/notes/trash'
 import { Route as NotesPinsRouteImport } from './routes/notes/pins'
@@ -290,6 +291,11 @@ const SettingsBackupRoute = SettingsBackupRouteImport.update({
   path: '/backup',
   getParentRoute: () => SettingsRoute,
 } as any)
+const SettingsAppsRoute = SettingsAppsRouteImport.update({
+  id: '/apps',
+  path: '/apps',
+  getParentRoute: () => SettingsRoute,
+} as any)
 const SettingsAccessRoute = SettingsAccessRouteImport.update({
   id: '/access',
   path: '/access',
@@ -374,6 +380,7 @@ export interface FileRoutesByFullPath {
   '/notes/pins': typeof NotesPinsRoute
   '/notes/trash': typeof NotesTrashRoute
   '/settings/access': typeof SettingsAccessRoute
+  '/settings/apps': typeof SettingsAppsRoute
   '/settings/backup': typeof SettingsBackupRoute
   '/settings/browser': typeof SettingsBrowserRoute
   '/settings/chat': typeof SettingsChatRoute
@@ -429,6 +436,7 @@ export interface FileRoutesByTo {
   '/notes/pins': typeof NotesPinsRoute
   '/notes/trash': typeof NotesTrashRoute
   '/settings/access': typeof SettingsAccessRoute
+  '/settings/apps': typeof SettingsAppsRoute
   '/settings/backup': typeof SettingsBackupRoute
   '/settings/browser': typeof SettingsBrowserRoute
   '/settings/chat': typeof SettingsChatRoute
@@ -487,6 +495,7 @@ export interface FileRoutesById {
   '/notes/pins': typeof NotesPinsRoute
   '/notes/trash': typeof NotesTrashRoute
   '/settings/access': typeof SettingsAccessRoute
+  '/settings/apps': typeof SettingsAppsRoute
   '/settings/backup': typeof SettingsBackupRoute
   '/settings/browser': typeof SettingsBrowserRoute
   '/settings/chat': typeof SettingsChatRoute
@@ -546,6 +555,7 @@ export interface FileRouteTypes {
     | '/notes/pins'
     | '/notes/trash'
     | '/settings/access'
+    | '/settings/apps'
     | '/settings/backup'
     | '/settings/browser'
     | '/settings/chat'
@@ -601,6 +611,7 @@ export interface FileRouteTypes {
     | '/notes/pins'
     | '/notes/trash'
     | '/settings/access'
+    | '/settings/apps'
     | '/settings/backup'
     | '/settings/browser'
     | '/settings/chat'
@@ -658,6 +669,7 @@ export interface FileRouteTypes {
     | '/notes/pins'
     | '/notes/trash'
     | '/settings/access'
+    | '/settings/apps'
     | '/settings/backup'
     | '/settings/browser'
     | '/settings/chat'
@@ -1027,6 +1039,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SettingsBackupRouteImport
       parentRoute: typeof SettingsRoute
     }
+    '/settings/apps': {
+      id: '/settings/apps'
+      path: '/apps'
+      fullPath: '/settings/apps'
+      preLoaderRoute: typeof SettingsAppsRouteImport
+      parentRoute: typeof SettingsRoute
+    }
     '/settings/access': {
       id: '/settings/access'
       path: '/access'
@@ -1155,6 +1174,7 @@ const NotesRouteWithChildren = NotesRoute._addFileChildren(NotesRouteChildren)
 
 interface SettingsRouteChildren {
   SettingsAccessRoute: typeof SettingsAccessRoute
+  SettingsAppsRoute: typeof SettingsAppsRoute
   SettingsBackupRoute: typeof SettingsBackupRoute
   SettingsBrowserRoute: typeof SettingsBrowserRoute
   SettingsChatRoute: typeof SettingsChatRoute
@@ -1175,6 +1195,7 @@ interface SettingsRouteChildren {
 
 const SettingsRouteChildren: SettingsRouteChildren = {
   SettingsAccessRoute: SettingsAccessRoute,
+  SettingsAppsRoute: SettingsAppsRoute,
   SettingsBackupRoute: SettingsBackupRoute,
   SettingsBrowserRoute: SettingsBrowserRoute,
   SettingsChatRoute: SettingsChatRoute,

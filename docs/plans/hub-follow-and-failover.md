@@ -147,8 +147,9 @@ AI key of its own.
 
 A copy is as old as its last round. The owner may have disconnected an app, or revoked or paused an
 agent key, after that, and a database made from the copy still says it is welcome. So **every database
-made from a copy holds what it lets in** (`hq_db::copy_hold`): each connected app and agent key,
-whether it came from `hq restore`, the words take-over or the live copy.
+made from a copy holds what it lets in** (`hq_db::copy_hold`): each connected app, agent key and key
+for an app that reads notes (`docs/APP_NOTES.md`), whether it came from `hq restore`, the words
+take-over or the live copy.
 
 - A held connection's access tokens are refused, and a refresh is answered `503
   temporarily_unavailable`, not `invalid_grant`, so the app keeps its token and tries again. A held
@@ -156,6 +157,7 @@ whether it came from `hq restore`, the words take-over or the live copy.
 - The owner turns each one back on (Activity, Who can get in; Pair a device on a phone; `hq
   connector resume <id>`). One the owner had disconnected stays off by doing nothing, and can be
   disconnected there for good.
+- A key for an app that reads notes is not turned back on. The owner removes it and makes a new one.
 - Turning one back on does not bring back extra permission it had (a full pass, a desk grant, reading
   a computer, an approval not yet used). Those are asked for again.
 - A connection made after the copy is not in it at all, so the app is connected again.

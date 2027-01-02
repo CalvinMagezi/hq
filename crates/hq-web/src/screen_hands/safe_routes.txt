@@ -3,6 +3,8 @@
 any /.well-known/{*rest}
 post /api/admin/broadcast
 post /api/agents/{id}/pause
+delete /api/app-keys/{id}
+put /api/app-notes/inbox/{client_id}
 delete /api/approval-rules/{id}
 post /api/asks/{ask_id}/snooze
 post /api/goals/{id}/drop

@@ -7,7 +7,7 @@ export const KEY_SHAPES: RegExp[] = [
   /gh[oprsu]_[A-Za-z0-9]{20,}/,
   /A[KS]IA[0-9A-Z]{16}/,
   /github_pat_[A-Za-z0-9_]{22,}/,
-  /\bhq[cdlorsw]_[0-9a-f]{64}/,
+  /\bhq(?:[cdlorsw]_|x_[0-9a-f]{12}_)[0-9a-f]{64}/,
   /\b[sr]k_live_[A-Za-z0-9]{16,}/,
   /\bAIza[0-9A-Za-z_-]{35}/,
   /\bxox[abprs]-[A-Za-z0-9-]{10,}/,

@@ -10,7 +10,7 @@ internal object SecretShapes {
         Regex("""gh[oprsu]_[A-Za-z0-9]{20,}"""),
         Regex("""A[KS]IA[0-9A-Z]{16}"""),
         Regex("""github_pat_[A-Za-z0-9_]{22,}"""),
-        Regex("""\bhq[cdlorsw]_[0-9a-f]{64}"""),
+        Regex("""\bhq(?:[cdlorsw]_|x_[0-9a-f]{12}_)[0-9a-f]{64}"""),
         Regex("""\b[sr]k_live_[A-Za-z0-9]{16,}"""),
         Regex("""\bAIza[0-9A-Za-z_-]{35}"""),
         Regex("""\bxox[abprs]-[A-Za-z0-9-]{10,}"""),

@@ -114,7 +114,7 @@ test('a chart without title or axis labels still renders', () => {
   expect(renderChartHtml(spec)).not.toContain('<figcaption')
 })
 
-const MERMAID_PIE = 'pie showData\n    title This week outflows (UGX)\n    "School fees" : 2775000\n    "Loans" : 1502387\n'
+const MERMAID_PIE = 'pie showData\n    title This week outflows (UGX)\n    "School fees" : 3000000\n    "Loans" : 1000000\n'
 
 test('converts a Mermaid pie into a pie chart', () => {
   const result = parseMermaidPie(MERMAID_PIE)
@@ -122,7 +122,7 @@ test('converts a Mermaid pie into a pie chart', () => {
   if (!result.ok) return
   expect(result.spec.type).toBe('pie')
   expect(result.spec.labels).toEqual(['School fees', 'Loans'])
-  expect(result.spec.series[0].values).toEqual([2775000, 1502387])
+  expect(result.spec.series[0].values).toEqual([3000000, 1000000])
   expect(result.spec.title).toBe('This week outflows (UGX)')
 })
 

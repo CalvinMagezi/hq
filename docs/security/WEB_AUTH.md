@@ -137,6 +137,10 @@ root before it starts the service).
 the device tokens described below. Both are accepted only as `Authorization: Bearer`. URL tokens (`?token=`) are refused,
 because URLs end up in browser history, proxy logs and `Referer` headers.
 
+One set of routes under `/api/` checks a credential of its own instead: `/api/app-notes`, for an
+app the owner gave a notes key (`docs/APP_NOTES.md`). That key is refused everywhere else, and the
+web token and device tokens are refused there.
+
 With no web token and no device token, sign-in is off and every caller is the owner.
 That is meant for one machine's own browser, so `/ws` and `/api/*` then refuse (`403`,
 with a message saying to set a web token) any request that carries a reverse proxy's

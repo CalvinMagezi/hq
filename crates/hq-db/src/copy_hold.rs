@@ -37,16 +37,18 @@ pub struct Held {
     pub connections: usize,
     /// Outside agents with a key of their own, not counting ones already paused.
     pub agent_keys: usize,
+    /// Keys for apps that read notes ([`crate::app_notes`]).
+    pub app_keys: usize,
     /// Standing permissions [`hold`] ended. Only [`hold`] counts them.
     pub permissions: usize,
 }
 
 impl Held {
     pub fn any(&self) -> bool {
-        self.connections + self.agent_keys + self.permissions > 0
+        self.connections + self.agent_keys + self.app_keys + self.permissions > 0
     }
 
-    /// One plain sentence, for a command line.
+    /// What is waiting, in plain words, for a command line.
     pub fn sentence(&self) -> String {
         let mut said = Vec::new();
         if self.connections + self.agent_keys > 0 {
@@ -55,6 +57,13 @@ impl Held {
                  what you disconnected after it was made. Turn each back on in Activity, Who can \
                  get in, or with `hq connector resume <id>`.",
                 self.connections, self.agent_keys
+            ));
+        }
+        if self.app_keys > 0 {
+            said.push(format!(
+                "{} key(s) for apps that read notes are on hold for the same reason. Remove each \
+                 in Settings, Apps that read notes, and make a new one.",
+                self.app_keys
             ));
         }
         if self.permissions > 0 {
@@ -73,7 +82,9 @@ fn names(conn: &Connection) -> Result<Vec<String>> {
         "SELECT CASE WHEN trim(label) = '' THEN client_name ELSE label END
            FROM mcp_oauth_grants WHERE hold IS NOT NULL AND revoked_at IS NULL
          UNION ALL
-         SELECT label FROM principals WHERE hold IS NOT NULL AND state = 'active'",
+         SELECT label FROM principals WHERE hold IS NOT NULL AND state = 'active'
+         UNION ALL
+         SELECT name FROM app_note_keys WHERE hold IS NOT NULL",
     )?;
     let rows = stmt.query_map([], |r| r.get(0))?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -91,6 +102,7 @@ pub fn held(conn: &Connection) -> Result<Held> {
         agent_keys: count(
             "SELECT COUNT(*) FROM principals WHERE hold IS NOT NULL AND state = 'active'",
         )?,
+        app_keys: count("SELECT COUNT(*) FROM app_note_keys WHERE hold IS NOT NULL")?,
         permissions: 0,
     })
 }
@@ -108,6 +120,12 @@ fn tell(conn: &Connection) -> Result<()> {
     if more > 0 {
         listed.push_str(&format!(" and {more} more"));
     }
+    let how = if held(conn)?.app_keys > 0 {
+        " A key for an app that reads notes cannot be turned back on: remove it in Settings, Apps \
+         that read notes, and make a new one."
+    } else {
+        ""
+    };
     let mut item = ValueItem::new(
         NOTICE_SOURCE,
         ValueKind::Fyi,
@@ -115,7 +133,7 @@ fn tell(conn: &Connection) -> Result<()> {
         format!(
             "HQ was started from a copy, which cannot know what you disconnected after it was \
              made. Nothing gets in through these until you turn them back on in Activity, Who can \
-             get in: {listed}."
+             get in: {listed}.{how}"
         ),
     );
     item.dedup_key = Some(NOTICE_KEY.to_string());
@@ -130,6 +148,7 @@ pub fn hold(conn: &Connection) -> Result<Held> {
     for sql in [
         "UPDATE mcp_oauth_grants SET hold = ?2 WHERE hold = ?1",
         "UPDATE principals SET hold = ?2 WHERE hold = ?1",
+        "UPDATE app_note_keys SET hold = ?2 WHERE hold = ?1",
     ] {
         tx.execute(sql, params![NEW, KEPT])?;
     }
@@ -139,6 +158,10 @@ pub fn hold(conn: &Connection) -> Result<Held> {
     )?;
     tx.execute(
         "UPDATE principals SET hold = ?1 WHERE hold IS NULL AND state != 'revoked'",
+        params![NEW],
+    )?;
+    tx.execute(
+        "UPDATE app_note_keys SET hold = ?1 WHERE hold IS NULL",
         params![NEW],
     )?;
     tx.execute("DELETE FROM mcp_oauth_codes WHERE used = 0", [])?;
@@ -164,6 +187,10 @@ pub fn release(conn: &Connection) -> Result<Held> {
     )?;
     tx.execute(
         "UPDATE principals SET hold = NULL WHERE hold = ?1",
+        params![NEW],
+    )?;
+    tx.execute(
+        "UPDATE app_note_keys SET hold = NULL WHERE hold = ?1",
         params![NEW],
     )?;
     copy_reset::put_back(&tx)?;
@@ -224,6 +251,11 @@ pub fn resume_grant(conn: &Connection, grant_id: &str, now: i64) -> Result<bool>
 pub(crate) fn resumed_agent(conn: &Connection, principal_id: &str, now: i64) -> Result<()> {
     let actor = actors::agent_key(principal_id);
     end_permissions(conn, &actor, &format!("{actor}:"), now)?;
+    tell(conn)
+}
+
+/// A held key for an app was removed, so the notice says what is still waiting.
+pub(crate) fn removed_app_key(conn: &Connection) -> Result<()> {
     tell(conn)
 }
 
