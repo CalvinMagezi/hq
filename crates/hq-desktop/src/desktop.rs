@@ -81,7 +81,10 @@ pub struct HostLog {
     pub exit_code: Option<i32>,
 }
 
-/// Bytes free on the disk holding `dir` (or its nearest folder that exists).
+/// Bytes free on the disk holding `dir` (or its nearest folder that exists). Unknown on Windows for
+/// now: the figure is shown as "not known" there, which is what it is for a folder that cannot be
+/// measured.
+#[cfg(unix)]
 pub(crate) fn free_bytes(dir: &Path) -> Option<u64> {
     use std::os::unix::ffi::OsStrExt;
     let existing = dir.ancestors().find(|p| p.exists())?;
@@ -90,6 +93,53 @@ pub(crate) fn free_bytes(dir: &Path) -> Option<u64> {
     // SAFETY: `c` is a valid C string and `stat` is a zeroed statvfs the call fills in.
     let ok = unsafe { libc::statvfs(c.as_ptr(), &mut stat) } == 0;
     ok.then(|| stat.f_bavail as u64 * stat.f_frsize as u64)
+}
+
+#[cfg(not(unix))]
+pub(crate) fn free_bytes(_dir: &Path) -> Option<u64> {
+    None
+}
+
+/// Opens an address in the default browser. The address is checked by the caller; on Windows it
+/// goes to `rundll32` as one argument, never through a shell.
+fn open_address(target: &str) -> std::io::Result<std::process::ExitStatus> {
+    #[cfg(windows)]
+    {
+        system_program("rundll32.exe")
+            .args(["url.dll,FileProtocolHandler", target])
+            .status()
+    }
+    #[cfg(not(windows))]
+    {
+        std::process::Command::new("/usr/bin/open")
+            .arg(target)
+            .status()
+    }
+}
+
+/// Puts `text` on the clipboard. On Windows it is `clip.exe`, which reads it from standard input.
+fn copy_text(text: &str) -> std::io::Result<std::process::ExitStatus> {
+    use std::io::Write;
+    #[cfg(windows)]
+    let mut child = system_program("clip.exe")
+        .stdin(std::process::Stdio::piped())
+        .spawn()?;
+    #[cfg(not(windows))]
+    let mut child = std::process::Command::new("/usr/bin/pbcopy")
+        .stdin(std::process::Stdio::piped())
+        .spawn()?;
+    if let Some(mut input) = child.stdin.take() {
+        input.write_all(text.as_bytes())?;
+    }
+    child.wait()
+}
+
+/// A program from the Windows system folder, named by its full path so a program of the same
+/// name in the current folder or on the search path is never run instead.
+#[cfg(windows)]
+fn system_program(name: &str) -> std::process::Command {
+    let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
+    std::process::Command::new(std::path::Path::new(&root).join("System32").join(name))
 }
 
 pub struct DesktopInit {
@@ -545,16 +595,9 @@ impl Desktop {
             bail!("That link is not on this helper's own sign-in site, so it was not opened.");
         };
         let status = if open {
-            std::process::Command::new("/usr/bin/open")
-                .arg(&target)
-                .status()
+            open_address(&target)
         } else {
-            use std::io::Write;
-            let mut c = std::process::Command::new("/usr/bin/pbcopy")
-                .stdin(std::process::Stdio::piped())
-                .spawn()?;
-            c.stdin.take().map(|mut i| i.write_all(target.as_bytes()));
-            c.wait()
+            copy_text(&target)
         };
         if status?.success() {
             Ok(())
@@ -1129,9 +1172,10 @@ pub async fn wait_for_termination() {
     }
 }
 
+/// On Windows the end is Ctrl+C (or the console closing, which tokio does not wait for here).
 #[cfg(not(unix))]
 pub async fn wait_for_termination() {
-    std::future::pending::<()>().await
+    let _ = tokio::signal::ctrl_c().await;
 }
 
 #[cfg(test)]
@@ -1333,7 +1377,9 @@ mod tests {
         .unwrap()
     }
 
+    #[cfg(unix)]
     fn fake_hq(dir: &Path) -> PathBuf {
+        #[cfg(unix)]
         use std::os::unix::fs::PermissionsExt;
         let path = dir.join("hq");
         let record = dir.join("args.txt");
@@ -1414,6 +1460,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn unlock_runs_the_programs_own_host_unlock_and_nothing_else() {
         let dir = tempfile::tempdir().unwrap();
@@ -1424,6 +1471,7 @@ mod tests {
         assert_eq!(args.trim(), "host unlock");
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_picked_program_is_checked_then_remembered() {
         let dir = crate::chooser::private_test_dir();

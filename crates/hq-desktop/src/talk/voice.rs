@@ -111,6 +111,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     fn script(dir: &Path, body: &str) -> PathBuf {
         let at = dir.join(PROGRAM);
         std::fs::write(&at, format!("#!/bin/sh\n{body}\n")).unwrap();
@@ -118,6 +119,7 @@ mod tests {
         at
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn it_starts_hears_and_goes() {
         let dir = tempfile::tempdir().unwrap();
@@ -138,6 +140,7 @@ mod tests {
         gone.await.unwrap();
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn one_that_dies_ends_the_talk() {
         let dir = tempfile::tempdir().unwrap();

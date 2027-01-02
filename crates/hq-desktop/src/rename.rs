@@ -90,6 +90,7 @@ mod tests {
         vec!["desk".into()]
     }
 
+    #[cfg(unix)]
     fn config(dir: &Path) -> PathBuf {
         let path = dir.join("claude_desktop_config.json");
         let doc = json!({"mcpServers": {
@@ -102,6 +103,7 @@ mod tests {
         path
     }
 
+    #[cfg(unix)]
     #[test]
     fn only_the_hubs_entries_that_point_into_the_old_bundle_are_rewritten() {
         let dir = tempfile::tempdir().unwrap();
@@ -125,6 +127,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_private_config_and_its_backup_stay_private() {
+        #[cfg(unix)]
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let path = config(dir.path());
@@ -137,6 +140,7 @@ mod tests {
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_program_outside_the_new_bundle_or_a_missing_file_changes_nothing() {
         let dir = tempfile::tempdir().unwrap();

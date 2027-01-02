@@ -145,9 +145,11 @@ pub fn tab_title(job: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
     use std::process::{Command, Stdio};
 
+    #[cfg(unix)]
     fn make_executable(dir: &Path, name: &str) -> PathBuf {
         let p = dir.join(name);
         std::fs::write(&p, "#!/bin/sh\nexit 0\n").unwrap();

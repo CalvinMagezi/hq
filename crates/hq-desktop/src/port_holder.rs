@@ -122,6 +122,7 @@ mod tests {
         assert_eq!(parse_lsof("p7\n").map(|h| h.pid), Some(7));
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_command_that_runs_too_long_is_stopped() {
         let mut slow = Command::new("/bin/sleep");

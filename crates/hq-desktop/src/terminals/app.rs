@@ -1110,8 +1110,10 @@ mod tests {
         assert_eq!(opened(&layout), moved);
     }
 
+    #[cfg(unix)]
     #[test]
     fn new_desk_creates_worktree_and_opens_tab_with_agent_argv() {
+        #[cfg(unix)]
         use std::os::unix::fs::PermissionsExt;
         use std::process::{Command, Stdio};
 

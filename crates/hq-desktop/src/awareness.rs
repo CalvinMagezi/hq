@@ -455,6 +455,7 @@ mod tests {
         assert_eq!(turned_off(&upgraded).unwrap(), theirs());
     }
 
+    #[cfg(unix)]
     #[test]
     fn turning_on_twice_does_not_double_up_and_off_from_nothing_is_nothing() {
         let once = turned_on(&json!({}), Path::new("/usr/local/bin/hq")).unwrap();
@@ -516,6 +517,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_private_settings_file_stays_private_and_a_link_stays_a_link() {
+        #[cfg(unix)]
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let real = dir.path().join("dotfiles.json");
@@ -579,6 +581,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn codex_and_antigravity_entries_match_their_shapes_and_file_roundtrip() {
         let dir = tempfile::tempdir().unwrap();

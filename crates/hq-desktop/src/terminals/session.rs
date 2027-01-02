@@ -481,6 +481,7 @@ fn pump(reader: &mut hq_host::AttachReader, pane: &str, sink: &Sink) -> String {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     #[test]
     fn a_shell_is_a_login_shell_with_the_agent_socket_and_a_locale() {
         let s = ShellSpec::new(Some("/bin/zsh"), Some("/tmp/agent.sock"), None);

@@ -7,12 +7,11 @@
 //! host is started in its own process group and the app never stops it, so closing the window or
 //! updating the app leaves every shell and every agent running, ready to be attached again.
 
-use hq_host::Client;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const READY_TIMEOUT: Duration = Duration::from_secs(10);
+#[cfg(unix)]
 const READY_POLL: Duration = Duration::from_millis(20);
 
 #[derive(Debug, thiserror::Error)]
@@ -21,6 +20,10 @@ pub enum OwnHostError {
     Folder(PathBuf, String),
     #[error("The terminals could not start. {0}")]
     Spawn(String),
+    #[error(
+        "The terminals are not built for Windows yet. On Windows, HQ runs in WSL2 (docs/WINDOWS.md)."
+    )]
+    NotOnThisSystem,
     #[error("The terminal host did not answer within {} seconds. Open the app again, or look at {} to see why.", READY_TIMEOUT.as_secs(), .0.display())]
     NotReady(PathBuf),
 }
@@ -57,7 +60,20 @@ pub fn args(dir: &Path) -> Vec<String> {
 
 /// Makes sure the terminal host answers, starting it when it does not. Blocking: run it off the
 /// async runtime. The host is never stopped from here.
+#[cfg(not(unix))]
+pub fn ensure(_hq_program: &Path, _desktop_dir: &Path) -> Result<Ensured, OwnHostError> {
+    // Refused rather than started: the host's pseudo-terminals and its socket are Unix-only.
+    Err(OwnHostError::NotOnThisSystem)
+}
+
+/// Makes sure the terminal host answers, starting it when it does not. Blocking: run it off the
+/// async runtime. The host is never stopped from here.
+#[cfg(unix)]
 pub fn ensure(hq_program: &Path, desktop_dir: &Path) -> Result<Ensured, OwnHostError> {
+    use hq_host::Client;
+    use std::process::{Command, Stdio};
+    use std::time::Instant;
+
     let dir = host_dir(desktop_dir);
     if Client::connect(&dir).is_ok() {
         return Ok(Ensured::Running);
@@ -105,13 +121,10 @@ pub fn ensure(hq_program: &Path, desktop_dir: &Path) -> Result<Ensured, OwnHostE
 }
 
 #[cfg(unix)]
-fn detach(command: &mut Command) {
+fn detach(command: &mut std::process::Command) {
     use std::os::unix::process::CommandExt;
     command.process_group(0);
 }
-
-#[cfg(not(unix))]
-fn detach(_: &mut Command) {}
 
 #[cfg(unix)]
 fn private_dir(dir: &Path) -> Result<(), OwnHostError> {
@@ -127,12 +140,6 @@ fn private_dir(dir: &Path) -> Result<(), OwnHostError> {
     std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).map_err(fail)
 }
 
-#[cfg(not(unix))]
-fn private_dir(dir: &Path) -> Result<(), OwnHostError> {
-    std::fs::create_dir_all(dir)
-        .map_err(|e| OwnHostError::Folder(dir.to_path_buf(), crate::plain::io_words(&e)))
-}
-
 #[cfg(unix)]
 fn open_log(path: &Path) -> std::io::Result<std::fs::File> {
     use std::os::unix::fs::OpenOptionsExt;
@@ -141,15 +148,6 @@ fn open_log(path: &Path) -> std::io::Result<std::fs::File> {
         .create(true)
         .append(true)
         .mode(0o600)
-        .open(path)
-}
-
-#[cfg(not(unix))]
-fn open_log(path: &Path) -> std::io::Result<std::fs::File> {
-    crate::logfile::rotate_if_large(path, crate::logfile::MAX_LOG_BYTES);
-    std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
         .open(path)
 }
 
@@ -166,6 +164,7 @@ mod tests {
         assert_eq!(a[dir_at + 1], "/d/terminals");
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_program_that_cannot_start_is_reported() {
         let dir = tempfile::tempdir().unwrap();
@@ -176,12 +175,23 @@ mod tests {
         assert!(said.contains("/nonexistent/hq"), "{said}");
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_program_that_exits_at_once_is_not_waited_for() {
+        use std::time::Instant;
         let dir = tempfile::tempdir().unwrap();
         let started = Instant::now();
         let err = ensure(Path::new("/usr/bin/true"), dir.path()).unwrap_err();
         assert!(matches!(err, OwnHostError::NotReady(_)), "{err}");
         assert!(started.elapsed() < READY_TIMEOUT);
+    }
+
+    #[cfg(not(unix))]
+    #[test]
+    fn the_terminal_host_is_refused_on_windows_and_nothing_starts() {
+        let dir = tempfile::tempdir().unwrap();
+        let err = ensure(Path::new(r"C:\hq\hq.exe"), dir.path()).unwrap_err();
+        assert!(matches!(err, OwnHostError::NotOnThisSystem), "{err}");
+        assert!(!log_path(dir.path()).exists());
     }
 }

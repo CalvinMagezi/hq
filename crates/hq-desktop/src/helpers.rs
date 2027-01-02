@@ -447,15 +447,39 @@ pub enum Found {
 }
 
 pub fn locate(program: &str, dirs: &[PathBuf]) -> Found {
-    use std::os::unix::fs::PermissionsExt;
-    let hit = dirs.iter().map(|d| d.join(program)).find(|p| {
-        std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-    });
+    let hit = dirs
+        .iter()
+        .flat_map(|dir| program_files(dir, program))
+        .find(|p| is_runnable(p));
     match hit {
         None => Found::Missing,
         Some(p) if crate::chooser::world_writable(&p) => Found::Unsafe(p),
         Some(p) => Found::At(p),
     }
+}
+
+/// The file names a program can have in `dir`: on Windows a program may be called with `.exe`.
+#[cfg(unix)]
+fn program_files(dir: &Path, program: &str) -> Vec<PathBuf> {
+    vec![dir.join(program)]
+}
+
+#[cfg(not(unix))]
+fn program_files(dir: &Path, program: &str) -> Vec<PathBuf> {
+    vec![dir.join(program), dir.join(format!("{program}.exe"))]
+}
+
+#[cfg(unix)]
+fn is_runnable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+}
+
+/// Windows decides what runs by the file's name, not by mode bits; where it is kept is checked
+/// by `world_writable` as on every platform.
+#[cfg(not(unix))]
+fn is_runnable(path: &Path) -> bool {
+    path.is_file()
 }
 
 /// Where each target keeps HQ's entry, and the key it sits under.
@@ -945,11 +969,14 @@ pub fn stop_through_host(host_dir: &Path, name: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
 
     // A script just written can fail to start while another test's fork holds its file open.
+    #[cfg(unix)]
     static EXEC: Mutex<()> = Mutex::new(());
 
+    #[cfg(unix)]
     fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
         let p = dir.join(name);
         std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
@@ -973,6 +1000,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_package_folder_gives_the_version_with_no_run() {
         let _exec = EXEC.lock().unwrap_or_else(|e| e.into_inner());
@@ -995,6 +1023,7 @@ mod tests {
         assert!(!pkg.join("bin/ran").exists());
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_program_without_a_package_is_run_once_and_a_hang_is_killed() {
         let _exec = EXEC.lock().unwrap_or_else(|e| e.into_inner());
@@ -1013,6 +1042,7 @@ mod tests {
         assert!(t.elapsed() < Duration::from_secs(5));
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_second_check_runs_nothing_until_all_are_forgotten() {
         let dir = tempfile::tempdir().unwrap();
@@ -1029,6 +1059,7 @@ mod tests {
         assert_eq!(c.spawns.load(Ordering::SeqCst), 3);
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn at_most_two_checks_run_at_once() {
         let dir = tempfile::tempdir().unwrap();
@@ -1046,6 +1077,7 @@ mod tests {
         assert!(c.most_at_once.load(Ordering::SeqCst) <= CHECKS_AT_ONCE);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_program_in_a_shared_folder_is_not_found() {
         let dir = crate::chooser::private_test_dir();
@@ -1063,6 +1095,7 @@ mod tests {
         assert_eq!(locate("kimi", &dirs), Found::Missing);
     }
 
+    #[cfg(unix)]
     #[test]
     fn listing_runs_nothing_and_says_unchecked() {
         let dir = crate::chooser::private_test_dir();
@@ -1097,6 +1130,7 @@ mod tests {
         assert_eq!(first_https_link("no link here"), None);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_folder_of_the_persons_is_never_taken_or_emptied() {
         let docs = tempfile::tempdir().unwrap();
@@ -1155,6 +1189,7 @@ mod tests {
         assert!(!is_newer("1.0.0", "1.0.0"));
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_helper_with_no_target_cannot_be_connected() {
         let dir = tempfile::tempdir().unwrap();

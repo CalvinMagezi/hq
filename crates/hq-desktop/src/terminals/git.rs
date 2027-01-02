@@ -403,6 +403,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn nothing_the_repository_names_runs_when_the_app_looks_at_it() {
+        #[cfg(unix)]
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let work = dir.path().join("work");

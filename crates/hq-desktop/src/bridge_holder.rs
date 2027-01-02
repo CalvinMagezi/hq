@@ -89,6 +89,7 @@ pub struct SystemProcesses;
 
 #[cfg(target_os = "macos")]
 impl Processes for SystemProcesses {
+    #[cfg(unix)]
     fn started(&self, pid: u32) -> Option<SystemTime> {
         let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
         let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
@@ -109,6 +110,7 @@ impl Processes for SystemProcesses {
         })
     }
 
+    #[cfg(unix)]
     fn listens_on(&self, pid: u32, addr: SocketAddr) -> bool {
         const LSOF: &str = "/usr/sbin/lsof";
         let mut cmd = std::process::Command::new(LSOF);
@@ -224,6 +226,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_record_others_could_write_is_not_trusted() {
+        #[cfg(unix)]
         use std::os::unix::fs::PermissionsExt;
         let home = tempfile::TempDir::new().unwrap();
         holder::write(home.path(), vec![listen()]).unwrap();
