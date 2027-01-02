@@ -119,7 +119,11 @@ Notes for working under `crates/hq-tools/`, moved out of the root `CLAUDE.md` so
   be silenced, so a new kind of approval is never hidden by accident.
 - **Capabilities and the adoption digest**: `crates/hq-tools/assets/capabilities.yaml` lists what
   HQ can do in the person's words; `hq_tools::capabilities` resolves it against the install (model
-  key, OCR, `gws`, registered tools) and what the owner's sessions used. It feeds the empty chat's
+  key, OCR, `gws`, registered tools) and what the owner's sessions used. An entry counts as used
+  only through its `used_by` lines (`tool` or `tool=tag`). A tool that does more than one thing is
+  listed in `capabilities/operation.rs`, which names what each call did (a fixed tag, or `none`
+  when it did not do it), and `capabilities/usage.rs` matches the two. A row from before tags is
+  reported as unknown, never guessed. It feeds the empty chat's
   chips (`GET /api/capabilities`, web and Android), a short usage-free "Things you can offer"
   block in the owner's own sessions, and the weekly device-only `adoption-digest` daemon task
   (`crates/hq-cli/src/commands/start/daemon/tasks_periodic/adoption_digest.rs`, queries in

@@ -22,6 +22,7 @@ fn called(db: &Database, tool: &str, error: Option<&str>, seconds_ago: i64) {
                 duration_ms: 1,
                 result_bytes: 1,
                 error_msg: error,
+                operation: None,
                 at: NOW - seconds_ago,
             },
         )

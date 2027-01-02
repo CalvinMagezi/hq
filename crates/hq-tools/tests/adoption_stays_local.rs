@@ -123,6 +123,14 @@ const FILES: &[(&str, &str)] = &[
         include_str!("../../hq-cli/src/commands/approvals.rs"),
     ),
     (
+        "hq-tools/src/capabilities/operation.rs",
+        include_str!("../src/capabilities/operation.rs"),
+    ),
+    (
+        "hq-tools/src/capabilities/usage.rs",
+        include_str!("../src/capabilities/usage.rs"),
+    ),
+    (
         "hq-web/src/capabilities_api.rs",
         include_str!("../../hq-web/src/capabilities_api.rs"),
     ),

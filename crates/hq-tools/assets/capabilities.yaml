@@ -6,6 +6,9 @@
 # says     what it does for the person, one line, no tool names
 # example  something they could type to try it; the chip puts it in the composer
 # tools    the tools that do it: every one must be registered, or the entry is hidden
+# used_by  which successful calls count as the person having done it, when that is not "any call of
+#          `tools`": `tool`, or `tool=tag` for a tool whose name covers several things
+#          (capabilities/operation.rs). Listing, looking and previews carry no tag.
 # needs    what this install must have: model, ocr, email, helpers
 # group    notes, tasks, documents, outside, work
 # offer    false for what any assistant does unasked; the model's "things you can offer" skips it
@@ -47,6 +50,7 @@
   says: Tell you when something happens
   example: Tell me when MTN texts me 100,000
   tools: [watcher]
+  used_by: [watcher=done]
   needs: [model]
 
 - id: whats-next
@@ -76,6 +80,7 @@
   says: Turn a PDF, Word or Excel into a note
   example: Keep this PDF as a searchable note
   tools: [vault_import]
+  used_by: [vault_import=done]
   needs: [model]
 
 - id: fill-form
@@ -83,6 +88,7 @@
   says: Fill in and sign a PDF form
   example: Fill in the PDF form I just sent
   tools: [pdf_form, pdf_sign]
+  used_by: [pdf_form=done, pdf_sign]
   needs: [model]
 
 - id: tidy-notes
@@ -97,6 +103,7 @@
   says: Make a spreadsheet you can share
   example: Make a sheet of my monthly costs
   tools: [office_create, office_export]
+  used_by: [office_create=sheet]
   needs: [model]
 
 - id: write-document
@@ -104,6 +111,7 @@
   says: Write a document as a Word file
   example: Write a one page supplier brief
   tools: [office_create, office_export]
+  used_by: [office_create=doc]
   needs: [model]
 
 - id: build-deck
@@ -111,6 +119,7 @@
   says: Build a deck as a PowerPoint file
   example: Make a 3 slide fees plan deck
   tools: [office_create, office_export]
+  used_by: [office_create=slides]
   needs: [model]
 
 - id: start-from-template
@@ -118,6 +127,7 @@
   says: Start from a ready-made template
   example: Make me a savings group ledger
   tools: [office_create, office_export]
+  used_by: [office_create=template]
   needs: [model]
 
 - id: edit-document
@@ -125,6 +135,7 @@
   says: Edit a sheet, doc or deck you have
   example: Add June's sales to my stock sheet
   tools: [office_open, office_edit, office_check, office_export]
+  used_by: [office_edit=done, office_open=done]
   needs: [model]
 
 - id: share-file
@@ -139,15 +150,18 @@
   says: Make a document take less room
   example: Make the quarterly report smaller
   tools: [office_file]
+  used_by: [office_file=done]
   needs: [model]
 
-# A plain note goes out through `vault_export`; a sheet, document or deck made with `office_create`
-# goes through `office_export` (see the office-authoring skill). Offers count either as done.
+# A plain note goes out through `vault_export`, or `office_export`; a sheet, document or deck made
+# with `office_create` goes through `office_export` (see the office-authoring skill). Offers count
+# either as done.
 - id: note-to-file
   group: documents
   says: Turn a note into a PDF or Word file
   example: Make my price list note a PDF
   tools: [vault_export]
+  used_by: [vault_export, office_export=note]
   needs: [model]
 
 - id: remember-people
@@ -169,6 +183,7 @@
   says: Read and sort email, draft replies
   example: Which emails still need a reply?
   tools: [google_workspace]
+  used_by: [google_workspace=done]
   needs: [model, email]
 
 - id: projects
@@ -190,6 +205,7 @@
   says: Set up free coding helpers
   example: Set up free coding helpers on my laptop
   tools: [helper_setup]
+  used_by: [helper_setup=done]
   needs: [model, helpers]
 
 # The chat tools that change HQ or the owner's computers. Most wait for the owner's approval card
@@ -199,6 +215,7 @@
   says: Clear old items from what needs you
   example: Clear what no longer needs me
   tools: [inbox_clear]
+  used_by: [inbox_clear=done]
   needs: [model]
 
 - id: run-on-computer
@@ -213,6 +230,7 @@
   says: Test your web app and report real bugs
   example: Test my web app and list the bugs
   tools: [app_test]
+  used_by: [app_test=done]
   needs: [model, helpers]
 
 - id: merge-pull-requests
@@ -220,6 +238,7 @@
   says: Merge the pull requests you approve
   example: Merge my open pull requests
   tools: [pr_merge]
+  used_by: [pr_merge=done]
   needs: [model, helpers]
 
 - id: watch-ci
@@ -227,6 +246,7 @@
   says: Watch CI and ping you when it settles
   example: Watch CI and ping me when green
   tools: [pr_watch]
+  used_by: [pr_watch=done]
   needs: [model, helpers]
 
 - id: update-computer
@@ -234,6 +254,7 @@
   says: Update HQ on a connected computer
   example: Update HQ on my laptop
   tools: [host_update]
+  used_by: [host_update=done]
   needs: [model, helpers]
 
 - id: change-setting
@@ -241,6 +262,7 @@
   says: Change an HQ setting for you
   example: Turn off the weekly digest
   tools: [config_edit]
+  used_by: [config_edit=done]
   needs: [model]
 
 - id: change-by-card
@@ -263,6 +285,7 @@
   says: Save a way of working as a skill
   example: Save this routine as a skill
   tools: [skill_manage]
+  used_by: [skill_manage=done]
   needs: [model]
 
 - id: device-run
@@ -270,5 +293,6 @@
   says: Try your app on iPhone or Windows
   example: How does my site look on an iPhone?
   tools: [device_run]
+  used_by: [device_run=done]
   needs: [model]
   offer: false

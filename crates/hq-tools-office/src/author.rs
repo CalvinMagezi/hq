@@ -97,6 +97,9 @@ pub async fn export_to_exports_stamped(
         "web_path": rel,
         "fidelity": done.fidelity,
     });
+    if !kind.is_empty() {
+        out["kind"] = json!(kind);
+    }
     if !done.warnings.is_empty() {
         out["warnings"] = json!(done.warnings);
     }
@@ -174,6 +177,7 @@ async fn pictures_of_pages(
         "files": files,
         "web_path": files_first(&files),
         "fidelity": fidelity,
+        "kind": looked.kind,
     });
     if !looked.warnings.is_empty() {
         result["warnings"] = json!(looked.warnings);
@@ -363,8 +367,10 @@ impl HqTool for OfficeCreateTool {
             if let Some(seam) = &self.seam {
                 seam.created(&rel, &args);
             }
+            let name = args.get("template").and_then(Value::as_str).unwrap_or("");
             return Ok(self.made(
                 &rel,
+                hq_suite_adapter::templates::kind(name).unwrap_or("sheet"),
                 brand,
                 unbranded,
                 "Open the note and replace the sample rows, then call office_export: it checks the note as it makes the file.",
@@ -400,6 +406,7 @@ impl HqTool for OfficeCreateTool {
         }
         let mut made = self.made(
             &rel,
+            kind.name(),
             brand,
             unbranded,
             "Call office_export: it checks the note as it makes the file. Fix anything it lists and export again.",
@@ -515,7 +522,7 @@ impl OfficeCreateTool {
         } else {
             "Write each part in `to_write` over its `_drafting_` line with office_edit, using only facts you have; remove a part you have nothing for. Then call office_export."
         };
-        let mut made = self.made(&rel, brand.clone(), unbranded, next);
+        let mut made = self.made(&rel, kind.name(), brand.clone(), unbranded, next);
         // A company's own guidance is a note in the vault, read as every note is.
         let listed = |parts: &[(String, String)]| -> Value {
             match &template.own_note {
@@ -570,11 +577,12 @@ impl OfficeCreateTool {
     fn made(
         &self,
         rel: &str,
+        kind: &str,
         brand: Option<(String, BrandCue)>,
         unbranded: bool,
         next: &str,
     ) -> Value {
-        let mut out = json!({ "note": rel, "next": next });
+        let mut out = json!({ "note": rel, "kind": kind, "next": next });
         if let Some((slug, cue)) = brand {
             out["brand"] = json!(slug);
             out["brand_why"] = json!(format!(
