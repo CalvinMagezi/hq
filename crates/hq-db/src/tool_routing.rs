@@ -2,8 +2,9 @@
 //!
 //! Local counters for the offline tool router: searches that found something or nothing, tools
 //! loaded on demand, and tool names that did not exist. A row holds a kind, a tool name and a
-//! session id, never the words anyone searched for. Nothing here is sent anywhere, and none of it
-//! reaches a model prompt.
+//! session id, never the words anyone searched for. `tool_call_routes` holds one row per tool call
+//! of a chat turn: how the model came to the tool ([`Route`]) and how the call ended ([`Outcome`]).
+//! Nothing here is sent anywhere, and none of it reaches a model prompt.
 
 use anyhow::Result;
 use rusqlite::{Connection, params};
@@ -23,23 +24,133 @@ pub const UNKNOWN_TOOL_HELPED: &str = "unknown_tool_helped";
 pub const HINT_SHOWN: &str = "hint_shown";
 /// A tool a hint named was loaded afterwards.
 pub const HINT_FOLLOWED: &str = "hint_followed";
+/// A hint sent a tool's schema ahead of any search. `bytes` says what that added to the request.
+pub const SCHEMA_SENT: &str = "schema_sent";
+
+/// How the model came to have the tool it called.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Route {
+    /// Its schema was sent ahead with the hint, and no search came first.
+    Ready,
+    /// `tool_search` found it in this session.
+    Searched,
+    /// It was already in the model's tool list, or a note for this turn handed it over.
+    Loaded,
+    /// A tool that was not loaded, called with neither: by a name from earlier in the chat, say.
+    Unknown,
+}
+
+impl Route {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Ready => "ready",
+            Self::Searched => "searched",
+            Self::Loaded => "loaded",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+/// How a call ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    /// The tool ran and returned no error.
+    Ok,
+    /// It returned an error.
+    Failed,
+    /// It said no on purpose (`hq_core::refusal`).
+    Refused,
+    /// It did not get done: held by a rule or an owner card, unable to run, or out of time.
+    NotDone,
+    /// The run was stopped while the call was going.
+    Cancelled,
+}
+
+impl Outcome {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Ok => "ok",
+            Self::Failed => "failed",
+            Self::Refused => "refused",
+            Self::NotDone => "not_done",
+            Self::Cancelled => "cancelled",
+        }
+    }
+}
 
 /// Longest tool name stored. A model can send anything as a tool name.
 const MAX_NAME_CHARS: usize = 80;
 
 /// Record one event. Best effort for callers: a failure here must never fail a tool call.
 pub fn record(conn: &Connection, session_id: &str, kind: &str, tool_name: &str) -> Result<()> {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs() as i64;
-    let name: String = tool_name.chars().take(MAX_NAME_CHARS).collect();
+    insert_event(conn, session_id, kind, tool_name, 0)
+}
+
+/// Record that `tool_name`'s schema, `bytes` long as sent, went ahead with a hint.
+pub fn record_schema_sent(
+    conn: &Connection,
+    session_id: &str,
+    tool_name: &str,
+    bytes: usize,
+) -> Result<()> {
+    insert_event(conn, session_id, SCHEMA_SENT, tool_name, bytes)
+}
+
+fn insert_event(
+    conn: &Connection,
+    session_id: &str,
+    kind: &str,
+    tool_name: &str,
+    bytes: usize,
+) -> Result<()> {
     conn.execute(
-        "INSERT INTO tool_routing_events (timestamp, session_id, kind, tool_name)
-         VALUES (?1, ?2, ?3, ?4)",
-        params![now, session_id, kind, name],
+        "INSERT INTO tool_routing_events (timestamp, session_id, kind, tool_name, bytes)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![
+            crate::tool_usage::now_epoch(),
+            session_id,
+            kind,
+            stored_name(tool_name),
+            i64::try_from(bytes).unwrap_or(i64::MAX)
+        ],
     )?;
     Ok(())
+}
+
+fn stored_name(tool_name: &str) -> String {
+    tool_name.chars().take(MAX_NAME_CHARS).collect()
+}
+
+/// Record how one tool call was come to and how it ended.
+pub fn record_call_route(
+    conn: &Connection,
+    session_id: &str,
+    tool_name: &str,
+    route: Route,
+    outcome: Outcome,
+) -> Result<()> {
+    conn.execute(
+        "INSERT INTO tool_call_routes (timestamp, session_id, tool_name, route, outcome)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![
+            crate::tool_usage::now_epoch(),
+            session_id,
+            stored_name(tool_name),
+            route.as_str(),
+            outcome.as_str()
+        ],
+    )?;
+    Ok(())
+}
+
+/// Deletes call routes older than `keep_days` days before `now`, kept as long as the call records
+/// they sit beside (never fewer than [`crate::tool_usage::MIN_KEEP_DAYS`]).
+pub fn clear_old_call_routes(conn: &Connection, now: i64, keep_days: i64) -> Result<usize> {
+    let cutoff = now - keep_days.max(crate::tool_usage::MIN_KEEP_DAYS) * 86_400;
+    Ok(conn.execute(
+        "DELETE FROM tool_call_routes WHERE timestamp < ?1",
+        params![cutoff],
+    )?)
 }
 
 /// Counts of each kind of event since a moment.
@@ -142,6 +253,38 @@ mod tests {
     }
 
     #[test]
+    fn call_routes_keep_names_and_fixed_words_and_age_out() -> Result<()> {
+        let db = Database::open_memory()?;
+        db.with_conn(|conn| {
+            record_call_route(conn, "s", &"x".repeat(500), Route::Ready, Outcome::NotDone)?;
+            record_schema_sent(conn, "s", "office_create", 321)?;
+            let (name, route, outcome): (String, String, String) = conn.query_row(
+                "SELECT tool_name, route, outcome FROM tool_call_routes",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )?;
+            assert_eq!(name.len(), MAX_NAME_CHARS);
+            assert_eq!((route.as_str(), outcome.as_str()), ("ready", "not_done"));
+            let bytes: i64 = conn.query_row(
+                "SELECT bytes FROM tool_routing_events WHERE kind = 'schema_sent'",
+                [],
+                |r| r.get(0),
+            )?;
+            assert_eq!(bytes, 321);
+
+            let now = crate::tool_usage::now_epoch();
+            assert_eq!(
+                clear_old_call_routes(conn, now, 1)?,
+                0,
+                "never under the floor"
+            );
+            let later = now + (crate::tool_usage::MIN_KEEP_DAYS + 1) * 86_400;
+            assert_eq!(clear_old_call_routes(conn, later, 1)?, 1);
+            Ok(())
+        })
+    }
+
+    #[test]
     fn a_long_tool_name_is_cut_and_no_query_text_is_stored() -> Result<()> {
         let db = Database::open_memory()?;
         db.with_conn(|conn| {
@@ -156,7 +299,17 @@ mod tests {
                 .prepare("PRAGMA table_info(tool_routing_events)")?
                 .query_map([], |r| r.get::<_, String>(1))?
                 .collect::<Result<_, _>>()?;
-            assert_eq!(cols, ["id", "timestamp", "session_id", "kind", "tool_name"]);
+            assert_eq!(
+                cols,
+                [
+                    "id",
+                    "timestamp",
+                    "session_id",
+                    "kind",
+                    "tool_name",
+                    "bytes"
+                ]
+            );
             Ok(())
         })
     }

@@ -1,5 +1,6 @@
 //! Shadow-only evaluation. The only serializable values are aggregate counts and status.
 
+mod routes;
 mod score;
 mod turns;
 
@@ -30,6 +31,18 @@ struct Report {
     keyword: Option<Score>,
     local_embedder_available: bool,
     neighbours: Option<Vec<ThresholdScore>>,
+    by_route: ByRoute,
+}
+
+/// Every route's calls, and the same two predictors scored against the tools that did the work
+/// without being in the model's list. The fields above count `tool_search` loads only, as before.
+#[derive(Serialize)]
+struct ByRoute {
+    #[serde(flatten)]
+    calls: routes::Calls,
+    turns_that_used_a_deferred_tool: usize,
+    keyword: Option<Score>,
+    neighbours: Option<Vec<ThresholdScore>>,
 }
 
 pub(crate) async fn report_handler(
@@ -58,7 +71,7 @@ pub(crate) async fn report_handler(
 }
 
 fn make_report(state: &WsState, history: &History, vectors: Option<&[Vec<f32>]>) -> Report {
-    let keyword = state.registry().map(|registry| {
+    let scores = state.registry().map(|registry| {
         let mobile = state
             .hq_config
             .as_ref()
@@ -73,12 +86,15 @@ fn make_report(state: &WsState, history: &History, vectors: Option<&[Vec<f32>]>)
                 traits::has(name, Trait::EagerPhone)
                     || (!mobile && traits::has(name, Trait::CapabilityFloor))
             });
-        let mut score = Score::default();
+        let (mut activated, mut attributed) = (Score::default(), Score::default());
         for turn in &history.turns {
-            score.add(likely_tools(&turn.text, &catalog, &loaded), turn);
+            let named = likely_tools(&turn.text, &catalog, &loaded);
+            activated.add(&named, &turn.deferred);
+            attributed.add(&named, &turn.attributed);
         }
-        score
+        (activated, attributed)
     });
+    let (keyword, attributed_keyword) = scores.unzip();
     let vectors = vectors.filter(|vectors| vectors.len() == history.turns.len());
     Report {
         turns_evaluated: history.turns.len(),
@@ -92,7 +108,19 @@ fn make_report(state: &WsState, history: &History, vectors: Option<&[Vec<f32>]>)
         turns_without_session_link: history.turns_without_session_link,
         keyword,
         local_embedder_available: vectors.is_some(),
-        neighbours: vectors.map(|vectors| score::evaluate(&history.turns, vectors)),
+        neighbours: vectors
+            .map(|vectors| score::evaluate(&history.turns, vectors, |turn| &turn.deferred)),
+        by_route: ByRoute {
+            calls: history.calls.clone(),
+            turns_that_used_a_deferred_tool: history
+                .turns
+                .iter()
+                .filter(|turn| !turn.attributed.is_empty())
+                .count(),
+            keyword: attributed_keyword,
+            neighbours: vectors
+                .map(|vectors| score::evaluate(&history.turns, vectors, |turn| &turn.attributed)),
+        },
     }
 }
 

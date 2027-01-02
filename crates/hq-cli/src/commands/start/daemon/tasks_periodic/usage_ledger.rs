@@ -28,6 +28,7 @@ pub async fn run_usage_ledger(db: &Database, config: &HqConfig) -> Result<()> {
         if cleared > 0 {
             info!(rows = cleared, "tool usage: cleared old call records");
         }
+        db.with_conn(|conn| hq_db::tool_routing::clear_old_call_routes(conn, now, keep))?;
     }
     let (dropped, unscoped) = (hq_agent::dropped_outcomes(), hq_llm::unscoped_calls());
     if dropped > 0 || unscoped > 0 {
