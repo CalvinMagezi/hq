@@ -17,6 +17,7 @@ Notes for working under `crates/hq-web/`, moved out of the root `CLAUDE.md` so a
 | `/mcp` in the 2026-07-28 protocol and the older ones (headers, `server/discover`, status codes), and approvals as MCP tasks: a task runs only on a signed approval spent once, only for the grant that made it, and only while that client asks | `crates/hq-web/src/mcp_http.rs`, `mcp_modern.rs`, `oauth/guard/tasks.rs`, `crates/hq-db/src/mcp_tasks.rs` |
 | The owner's live terminals from a tablet or phone (`/api/terminals`: list, view as a long poll, input, resize, open). Owner-only, not in Lite, refused while HQ drives a screen. Rules in `docs/security/DESK_TERMINALS.md` | `crates/hq-web/src/terminals_api.rs`, `hq_tools::desk_terminal::owner`, `crates/hq-host/src/pane/follow.rs`; page `apps/hq-web/src/components/terminals/` |
 | The phone door (`edge_apps.hq`): the one HQ listener strangers on the internet reach. A route outside `/api/` that checks its own caller must be added to `CLOSED`. Rules in `docs/security/PHONE_WEB_APP.md` | `crates/hq-web/src/phone_door.rs`; the public name and TLS are the bridge's app door (`src/tls/apps.rs`) |
+| Showing another device's HQ (`/api/follow-upstream`): `/api` and `/ws` passed to the other HQ with its sign-in, for the owner's app here only. Rules in `docs/security/WEB_AUTH.md` | `crates/hq-web/src/follow_upstream.rs` |
 | Web and MCP auth, origin guard | `crates/hq-web/src/auth.rs`, `crates/hq-web/src/origin.rs`, `docs/security/WEB_AUTH.md` |
 
 ## Rules

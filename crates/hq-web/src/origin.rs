@@ -24,6 +24,11 @@ fn hostname(authority: &str) -> String {
     authority.split(':').next().unwrap_or("").to_string()
 }
 
+/// Whether a `Host` header names this machine itself.
+pub(crate) fn is_loopback_authority(authority: &str) -> bool {
+    is_loopback_name(&hostname(authority))
+}
+
 fn is_loopback_name(host: &str) -> bool {
     host == LOCALHOST
         || host.ends_with(".localhost")
