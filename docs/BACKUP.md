@@ -348,6 +348,11 @@ words or a damaged file". 1 is every other failure,
 including a typed word that is not on the list, which is reported by its position. A program driving
 `hq restore`, such as the phone app, can tell "wrong words" from the rest.
 
+**Connected apps and agent keys come back on hold.** A backup cannot know what you disconnected after
+it was made, so a restored HQ refuses every connection and agent key until you turn it back on
+(Activity, **Who can get in**, or `hq connector resume <id>`). The restore says how many are held. Web
+sign-ins and other standing permissions in the database are restored as they were.
+
 The restore is checked before anything is put in place:
 
 1. Every part of the file is authenticated, and the whole stream is read to its end.

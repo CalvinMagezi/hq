@@ -264,6 +264,7 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
     fun armConnector() = connectorCommand(BridgeSupervisor.armConnector())
     fun disarmConnector() = connectorCommand(BridgeSupervisor.disarmConnector())
     fun revokeGrant(id: String) = connectorCommand(BridgeSupervisor.revokeGrant(id))
+    fun resumeGrant(id: String) = connectorCommand(BridgeSupervisor.resumeGrant(id))
 
     private fun connectorCommand(sent: Boolean) {
         if (!sent) mutableUi.update { it.copy(line = PairingWords.CONNECTOR_NOT_SENT, lineIsError = true) }

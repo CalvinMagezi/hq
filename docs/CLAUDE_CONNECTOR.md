@@ -281,8 +281,13 @@ you, since that means a copy exists somewhere else.
 
 Refresh tokens are signed with a key kept on the connection's own record, which every backup carries.
 That is what lets a phone that takes over HQ from a recent copy accept a refresh token its predecessor
-issued after the copy, so a move does not make Claude ask to connect again. A connection made, or revoked,
-in the last 15 minutes before an unplanned move is the exception.
+issued after the copy, so a move does not make Claude ask to connect again.
+
+A copy cannot know what you disconnected after it was made. So after HQ is restored from a backup, or
+taken over without the old hub letting go first, every connection is **on hold**: its calls are refused
+until you press **Turn back on** (Activity, **Who can get in**, or `hq connector resume <id>`). The app
+keeps its token meanwhile, so turning it on is enough. A connection made after the copy is not in it, so
+connect that app again. A planned move between two phones holds nothing.
 
 ### Changing what a connection may do
 

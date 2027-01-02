@@ -1394,6 +1394,9 @@ pub fn restore(opts: &RestoreOptions<'_>) -> Result<RestoreReport> {
     }
     fsutil::create_private_dir(&vault.join("_data"))?;
     fs::rename(&staged_db, vault.join(DB_RELATIVE))?;
+    // A backup cannot know what was disconnected after it was made.
+    let held = hq_db::copy_hold::hold_file(&vault.join(DB_RELATIVE))
+        .map_err(|e| BackupError::Database(format!("holding its connections: {e:#}")))?;
     // On the disk before it is in place: the old copy may be deleted as soon as this says "done".
     fsutil::flush(&vault.join(DB_RELATIVE))?;
 
@@ -1412,6 +1415,9 @@ pub fn restore(opts: &RestoreOptions<'_>) -> Result<RestoreReport> {
 
     // From here the vault is in place; nothing below may undo it.
     let mut warnings = Vec::new();
+    if held.any() {
+        warnings.push(held.sentence());
+    }
     if !renamed.is_empty() {
         warnings.push(renamed_note(&renamed));
     }

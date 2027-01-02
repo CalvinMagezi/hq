@@ -212,6 +212,10 @@ pub enum BridgeAction {
         /// take-over is from the live copy)
         #[arg(long, requires = "hub")]
         keep_copy: bool,
+        /// The restored copy is the last one of a planned move: the old phone let go before it
+        /// was taken. Connected apps stay connected instead of waiting to be turned back on
+        #[arg(long)]
+        planned: bool,
         #[command(flatten)]
         net: NetArgs,
     },
@@ -877,6 +881,7 @@ pub async fn run(config: &HqConfig, action: BridgeAction) -> Result<()> {
             from,
             hub,
             keep_copy,
+            planned,
             net,
         } => {
             let me = hq_bridge::key::load_or_create_key(&key_path(&net)?)?
@@ -894,6 +899,7 @@ pub async fn run(config: &HqConfig, action: BridgeAction) -> Result<()> {
                 super::bridge_control::OldHub {
                     id: hub.as_deref(),
                     keeps_copy: keep_copy,
+                    planned,
                 },
                 &HqConfig::config_file_path(),
             )?;

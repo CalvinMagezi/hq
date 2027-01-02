@@ -163,6 +163,10 @@ enum Command {
     ConnectorRevoke {
         id: String,
     },
+    /// Turn back on a connection held since HQ was moved or restored.
+    ConnectorResume {
+        id: String,
+    },
     /// Disconnect every client and close the window.
     ConnectorOff,
     /// Serve a name of the owner's own from a port on this device, behind the registered edge
@@ -477,6 +481,7 @@ impl Control {
             Command::ConnectorArm { minutes } => self.connector_arm(minutes).await,
             Command::ConnectorDisarm => self.connector_disarm().await,
             Command::ConnectorRevoke { id } => self.connector_revoke(id).await,
+            Command::ConnectorResume { id } => self.connector_resume(id).await,
             Command::ConnectorOff => self.connector_off().await,
             Command::SiteServe {
                 domain,

@@ -67,6 +67,8 @@ export interface AgentKey {
   name: string
   can: 'read' | 'notes' | 'agent'
   paused: boolean
+  /** Paused because HQ was restored from a copy, which cannot know what was revoked since. */
+  held?: boolean
   key_hint: string
   last_used_at: string | null
 }
@@ -75,6 +77,8 @@ export interface Connection {
   id: string
   name: string
   can: 'read_only' | 'tasks' | 'notes' | 'agent' | 'full'
+  /** Waiting for the owner to turn it back on, after HQ was moved or restored from a copy. */
+  held?: boolean
   last_used_at: string | null
 }
 
@@ -105,4 +109,5 @@ export function fetchActivity(when: When, who: string | null): Promise<Activity>
 export const fetchReach = () => hqJson<Reach>('/api/agents')
 export const setKeyPaused = (id: string, paused: boolean) =>
   hqJson<{ paused: boolean }>(`/api/agents/${encodeURIComponent(id)}/${paused ? 'pause' : 'resume'}`, 'POST')
+export const turnBackOn = (id: string) => hqJson<{ resumed: boolean }>(`/api/oauth/grants/${encodeURIComponent(id)}/resume`, 'POST')
 export const disconnect = (id: string) => hqJson<{ revoked: boolean }>(`/api/oauth/grants/${encodeURIComponent(id)}/revoke`, 'POST')

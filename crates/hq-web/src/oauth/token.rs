@@ -163,6 +163,17 @@ fn refresh(state: &WsState, form: &Params, now: i64) -> Response {
     match outcome {
         Ok(Refresh::Issued(pair)) => tokens(&pair),
         Ok(Refresh::Refused) => oauth_error("invalid_grant"),
+        // Not `invalid_grant`, which makes a client drop its token and ask to connect again.
+        Ok(Refresh::Held { grant_id }) => {
+            tracing::info!(grant = %grant_id, "oauth: refresh refused while the connection is on hold");
+            no_store(
+                StatusCode::SERVICE_UNAVAILABLE,
+                json!({
+                    "error": "temporarily_unavailable",
+                    "error_description": "This connection is on hold after HQ was moved or restored. The owner can turn it back on in HQ.",
+                }),
+            )
+        }
         Ok(Refresh::Reused { grant_id }) => {
             tracing::warn!(grant = %grant_id, "oauth: a spent refresh token came back; grant revoked");
             state.notify_owner(

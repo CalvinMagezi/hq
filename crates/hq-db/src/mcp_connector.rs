@@ -512,6 +512,11 @@ fn issue_tokens(
 pub enum Refresh {
     Issued(TokenPair),
     Refused,
+    /// The grant is held after a restore (`crate::copy_hold`). Nothing is spent, so the same token
+    /// works once the owner turns the connection back on.
+    Held {
+        grant_id: String,
+    },
     /// A spent refresh token came back after the grace: the grant is revoked.
     Reused {
         grant_id: String,
@@ -526,13 +531,14 @@ struct RefreshRow {
     resource: String,
     scope: String,
     revoked: bool,
+    held: bool,
 }
 
 fn refresh_row(conn: &Connection, token_hash: &str) -> Result<Option<RefreshRow>> {
     Ok(conn
         .query_row(
             "SELECT t.grant_id, t.rotated_at, t.replayed_at IS NOT NULL, g.client_id, g.resource,
-                    g.scope, g.revoked_at IS NOT NULL
+                    g.scope, g.revoked_at IS NOT NULL, g.hold IS NOT NULL
              FROM mcp_oauth_tokens t JOIN mcp_oauth_grants g ON g.id = t.grant_id
              WHERE t.token_hash = ?1 AND t.kind = 'refresh'",
             params![token_hash],
@@ -545,6 +551,7 @@ fn refresh_row(conn: &Connection, token_hash: &str) -> Result<Option<RefreshRow>
                     resource: r.get(4)?,
                     scope: r.get(5)?,
                     revoked: r.get(6)?,
+                    held: r.get(7)?,
                 })
             },
         )
@@ -569,6 +576,11 @@ pub fn refresh(
     };
     let usable =
         !row.revoked && row.client_id == client_id && resource.is_none_or(|r| r == row.resource);
+    if usable && row.held {
+        return Ok(Refresh::Held {
+            grant_id: row.grant_id,
+        });
+    }
     if let Some(rotated) = row.rotated_at {
         if row.revoked {
             return Ok(Refresh::Refused);
@@ -634,7 +646,7 @@ pub fn grant_for_access_token(
             "SELECT g.id, g.grant_scope, g.label
              FROM mcp_oauth_tokens t JOIN mcp_oauth_grants g ON g.id = t.grant_id
              WHERE t.token_hash = ?1 AND t.kind = 'access' AND t.expires_at > ?2
-               AND g.revoked_at IS NULL",
+               AND g.revoked_at IS NULL AND g.hold IS NULL",
             params![hash(token), now],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
@@ -722,6 +734,8 @@ pub struct Grant {
     pub last_used_at: Option<i64>,
     pub revoked_at: Option<i64>,
     pub revoked_reason: Option<String>,
+    /// Waiting for the owner after a restore: nothing gets in through it until they say so.
+    pub held: bool,
 }
 
 /// Grants, newest first: the live ones, or every grant ever made when `include_ended`.
@@ -730,7 +744,7 @@ pub fn list_grants(conn: &Connection, include_ended: bool, _now: i64) -> Result<
     let rows = conn
         .prepare(
             "SELECT id, client_id, client_name, label, grant_scope, created_at,
-                    last_used_at, revoked_at, revoked_reason
+                    last_used_at, revoked_at, revoked_reason, hold IS NOT NULL
              FROM mcp_oauth_grants WHERE (?1 OR revoked_at IS NULL)
              ORDER BY created_at DESC, rowid DESC",
         )?
@@ -745,6 +759,7 @@ pub fn list_grants(conn: &Connection, include_ended: bool, _now: i64) -> Result<
                 last_used_at: r.get(6)?,
                 revoked_at: r.get(7)?,
                 revoked_reason: r.get(8)?,
+                held: r.get(9)?,
             })
         })?
         .collect::<rusqlite::Result<_>>()?;

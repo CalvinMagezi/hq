@@ -422,9 +422,11 @@ private fun ConnectorRow(vm: PairingViewModel, bridge: BridgeState) {
         PillButton(PairingWords.FINISH_OPEN, primary = false, tag = "connector-finish") { vm.go(PairingScreen.Finish) }
         Label(PairingWords.CONNECTOR_CONNECTED)
         if (on.grants.isEmpty()) Body(PairingWords.CONNECTOR_NONE_CONNECTED) else Body(PairingWords.CONNECTOR_CHANGE)
+        if (on.grants.any { it.held }) Body(PairingWords.CONNECTOR_HELD, Modifier.testTag("connector-held"))
         on.grants.forEach { g ->
             Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(PairingWords.grantLine(g, now), style = HqType.BodySm, color = Mts.Ink, modifier = Modifier.weight(1f).testTag("grant-line"))
+                if (g.held) TextButton(onClick = { vm.resumeGrant(g.id) }, modifier = Modifier.testTag("grant-resume")) { Text(PairingWords.CONNECTOR_RESUME, style = HqType.BodySmBold, color = Mts.BrandBlue) }
                 TextButton(onClick = { vm.revokeGrant(g.id) }, modifier = Modifier.testTag("grant-disconnect")) { Text(PairingWords.CONNECTOR_DISCONNECT, style = HqType.BodySmBold, color = Mts.Ink) }
             }
         }

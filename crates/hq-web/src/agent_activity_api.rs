@@ -559,6 +559,7 @@ fn agents(conn: &Connection) -> anyhow::Result<Value> {
                 "name": p.label,
                 "can": p.profile,
                 "paused": p.state == "paused",
+                "held": p.held,
                 "key_hint": p.key_hint,
                 "last_used_at": p.last_used_at.as_deref().map(rfc3339),
             })
@@ -576,6 +577,7 @@ fn agents(conn: &Connection) -> anyhow::Result<Value> {
                 "id": g.id,
                 "name": name,
                 "can": g.grant_scope,
+                "held": g.held,
                 "last_used_at": g.last_used_at.and_then(|at| {
                     chrono::DateTime::from_timestamp(at, 0).map(ledger::format_time)
                 }),

@@ -194,7 +194,7 @@ object Handover {
             return MoveOutcome.Failed("That phone turned its HQ down, but its last backup could not be fetched" + (fresh?.error?.let { " ($it)" } ?: "") + ". Try \"Make this phone the HQ\" from Pair a device, or turn HQ back on there.")
         }
         step("Opening the backup and starting HQ here. This can take a minute.")
-        return when (val r = Takeover.run(app, words)) {
+        return when (val r = Takeover.run(app, words, planned = true)) {
             TakeoverOutcome.Done -> MoveOutcome.Done
             is TakeoverOutcome.Failed -> MoveOutcome.Failed(r.reason + " The other phone has turned its HQ down; turn it back on there if this does not work.")
         }
