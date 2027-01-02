@@ -47,6 +47,7 @@ log in `.vault/_data/vault.db`), with no model.
 | `hq audit [--days N]`, local tool and model usage counts (`tool_usage`, `task_outcomes`, `usage_daily`, `hq-cli/src/commands/audit.rs`): calls and failures per tool, tools never called, calls by origin and model calls by day; never arguments, message text, stored errors or paths, and never a tool in any prompt | the terminal of the machine HQ runs on | no |
 | `GET /api/adoption` and `GET /api/offers/replay`, the same numbers for `scripts/phone-hq.sh` | a computer the owner signed in as a device | counts only, to that computer |
 | Experimental tool predictor shadow report (`GET /api/tool-predictor/report`, `scripts/phone-hq.sh tool-predictor`) | a computer the owner signed in as a device | counts and availability only, to that computer |
+| How each call of a chat turn got to the model and how it ended (`tool_call_routes`: tool name, route, outcome, session id) and what a tool's schema sent ahead added in bytes (`tool_routing_events`). Never arguments or message text. Cleared with the call records (`usage_ledger.tool_call_days`). It feeds the predictor report above only | the same report | no |
 
 These routes sit behind the web token or a signed-in device token
 (`docs/security/WEB_AUTH.md`); MCP keys and claude.ai connector tokens cannot reach it.

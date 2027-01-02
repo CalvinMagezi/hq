@@ -5,12 +5,25 @@ use hq_core::types::{SessionEvent, ToolCall, ToolResultContent};
 use tracing::{debug, warn};
 
 use super::AgentSession;
+use super::routes::{PendingRoute, Routes};
+use hq_db::tool_routing::Outcome;
 
 /// A tool call running this long is logged, once, so a stuck step can be traced afterwards.
 const SLOW_TOOL_LOG_AFTER: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// Largest schema sent ahead with a hint. It rides in every call of the turn, used or not.
 const READY_SCHEMA_BYTES: usize = 4_000;
+
+/// How a finished call ended, for its route record. `performed` is false when the tool did not get
+/// done: a rule or an owner card held it, it could not run, or it ran out of time.
+fn outcome_of(result: &Result<hq_core::types::ToolResult>, performed: bool) -> Outcome {
+    match result {
+        Err(e) if hq_db::tool_usage::classify_failure(e) == "refused" => Outcome::Refused,
+        Err(_) => Outcome::Failed,
+        Ok(_) if !performed => Outcome::NotDone,
+        Ok(_) => Outcome::Ok,
+    }
+}
 
 /// What the model needs to run `name` through `call_tool` without searching for it first.
 /// `None` for a tool whose schema is too big to send on a guess.
@@ -150,7 +163,7 @@ impl AgentSession {
         tc: &ToolCall,
     ) -> Result<hq_core::types::ToolResult> {
         let call_started = std::time::Instant::now();
-        let tool = {
+        let (tool, deferred) = {
             // Take a cloneable execution handle, then drop the registry lock
             // *before* awaiting `execute`. Holding the global mutex across the
             // await would serialize otherwise-parallel read-only tools. Governance
@@ -158,7 +171,7 @@ impl AgentSession {
             // the same governed instance and its state is internally shared.
             let tools = self.tools.lock().await;
             match tools.get_shared(&tc.name) {
-                Some(tool) => tool,
+                Some(tool) => (tool, tools.is_deferred(&tc.name)),
                 None => {
                     let suggestion = tools.did_you_mean(&tc.name);
                     self.note_routing(
@@ -179,6 +192,11 @@ impl AgentSession {
             }
         };
 
+        // Held from here, so a call that Stop drops is still recorded, as cancelled.
+        let route = self.telemetry_db.clone().map(|db| {
+            let route = self.routes().of(&tc.name, deferred);
+            PendingRoute::new(db, &self.session_id, &tc.name, route)
+        });
         let (result, performed) =
             super::second_route::observing(crate::middleware_runtime::tap_tool_elapsed(
                 &tc.name,
@@ -214,7 +232,12 @@ impl AgentSession {
             let result_bytes = result.as_ref().map(|r| r.text().len() as i64).unwrap_or(0);
             let duration_ms = call_started.elapsed().as_millis() as i64;
             let at = hq_db::tool_usage::now_epoch();
+            let route = route.map(|pending| pending.settle(outcome_of(&result, performed)));
             tokio::task::spawn_blocking(move || {
+                // The route first: once the call is counted, how it was come to is there too.
+                if let Some(write) = route {
+                    write();
+                }
                 let _ = db.with_conn(|conn| {
                     hq_db::tool_usage::record_call(
                         conn,
@@ -273,12 +296,34 @@ impl AgentSession {
             _ => None,
         };
         let (ready_name, ready) = ready.unzip();
+        if let (Some(name), Some(text)) = (&ready_name, &ready) {
+            self.note_schema_sent(name, text.len());
+        }
+        self.routes().new_message(ready_name.clone());
         self.set_ready_hint(ready_name);
         let found = crate::tool_hint::hint_lines(&names, ready.as_deref());
         match (found, own) {
             (Some(a), Some(b)) => Some(format!("{a}\n{b}")),
             (a, b) => a.or(b),
         }
+    }
+
+    pub(super) fn routes(&self) -> std::sync::MutexGuard<'_, Routes> {
+        self.routes.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Count what a schema sent ahead of a search added to the request.
+    fn note_schema_sent(&self, tool: &str, bytes: usize) {
+        let Some(db) = self.telemetry_db.clone() else {
+            return;
+        };
+        let session_id = self.session_id.clone();
+        let tool = tool.to_string();
+        tokio::task::spawn_blocking(move || {
+            let _ = db.with_conn(|conn| {
+                hq_db::tool_routing::record_schema_sent(conn, &session_id, &tool, bytes)
+            });
+        });
     }
 
     pub(super) fn set_ready_hint(&self, name: Option<String>) {
@@ -311,6 +356,7 @@ impl AgentSession {
             crate::plan_note::plan_note(message, |wanted| tools.names().any(|n| n == wanted))?;
         let split = hq_tools::split_work::TOOL;
         if tools.names().any(|n| n == split) {
+            self.routes().handed(split);
             if !self.stable_tools {
                 tools.activate(split);
             } else if let Some(def) = tools.definition_for(split) {
@@ -439,6 +485,7 @@ impl AgentSession {
         {
             text.push_str(&format!("\n{usage}"));
         }
+        self.routes().handed(CANVAS);
         if !self.stable_tools {
             tools.activate(CANVAS);
         } else if let Some(def) = tools.definition_for(CANVAS) {
@@ -516,6 +563,7 @@ impl AgentSession {
                 tools.activate(name);
             }
             self.note_routing(hq_db::tool_routing::ACTIVATION, name);
+            self.routes().found(name);
             if self.last_hinted.contains(name) {
                 self.note_routing(hq_db::tool_routing::HINT_FOLLOWED, name);
                 self.set_ready_hint(None);
