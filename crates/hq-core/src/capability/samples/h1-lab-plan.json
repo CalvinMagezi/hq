@@ -1,0 +1,90 @@
+{
+  "schema": "hq.placement_plan.v1",
+  "now": 1798880400,
+  "devices": [
+    {
+      "schema": "hq.capability.v1",
+      "node_id": "node-a",
+      "site_id": "lab-01",
+      "platform": "android",
+      "arch": "aarch64",
+      "peripherals": [],
+      "free_bytes": 12000000000,
+      "battery_percent": 62,
+      "on_charger": false,
+      "link": "cellular",
+      "metered": true,
+      "answered": true,
+      "advertised_at": 1798880100,
+      "expires_at": 1798881900
+    },
+    {
+      "schema": "hq.capability.v1",
+      "node_id": "node-b",
+      "site_id": "lab-01",
+      "platform": "linux",
+      "arch": "x86_64",
+      "software": ["git", "cargo", "node"],
+      "peripherals": [],
+      "free_bytes": 200000000000,
+      "on_charger": true,
+      "link": "ethernet",
+      "roles": ["helper_host"],
+      "answered": true,
+      "advertised_at": 1798880000,
+      "expires_at": 1798881800
+    },
+    {
+      "schema": "hq.capability.v1",
+      "node_id": "node-c",
+      "site_id": "lab-01",
+      "platform": "macos",
+      "arch": "aarch64",
+      "software": ["git", "node"],
+      "peripherals": ["serial"],
+      "free_bytes": 40000000000,
+      "battery_percent": 12,
+      "on_charger": false,
+      "link": "wifi",
+      "answered": true,
+      "advertised_at": 1798880200,
+      "expires_at": 1798882000
+    }
+  ],
+  "declared": {
+    "node-a": {
+      "site_id": "lab-01",
+      "scopes": ["lab-01"],
+      "keeps_for": ["capture", "sync"],
+      "daily_cap_bytes": 50000000,
+      "used_today_bytes": 48000000
+    },
+    "node-b": { "site_id": "lab-01", "scopes": ["lab-01"], "metered": false },
+    "node-c": { "site_id": "lab-01", "scopes": ["lab-01"] }
+  },
+  "presence": [
+    { "node_id": "node-a", "site": "lab-01", "marker": "m1", "from": 1798880000, "until": 1798883600 }
+  ],
+  "jobs": [
+    { "id": "capture-m1", "scope": "lab-01", "purpose": "capture", "beside": { "site": "lab-01", "marker": "m1" } },
+    { "id": "send-summary", "scope": "lab-01", "purpose": "sync", "only_nodes": ["node-a"], "bytes": 100000 },
+    { "id": "send-model", "scope": "lab-01", "purpose": "sync", "only_nodes": ["node-a"], "bytes": 6000000 },
+    {
+      "id": "render-room",
+      "scope": "lab-01",
+      "purpose": "render",
+      "platforms": ["linux", "macos"],
+      "programs": ["node"],
+      "bytes": 6000000,
+      "seconds": 600,
+      "deadline": 1798884000
+    },
+    {
+      "id": "flash-sensor-board",
+      "scope": "lab-01",
+      "purpose": "flash",
+      "peripherals": ["serial"],
+      "beside": { "site": "lab-01", "marker": "m1" }
+    }
+  ]
+}
