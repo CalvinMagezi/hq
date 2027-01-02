@@ -15,6 +15,8 @@ export interface GoalLine {
 export interface GoalNow {
   kind: 'setup' | 'ready' | 'met' | 'dropped' | 'needs_you' | 'paused' | 'working' | 'out_of_starts' | 'on_hold' | 'waiting_outside' | 'idle'
   working: { step: string; agent: string | null; computer: string | null; since: number }[]
+  /** What is holding the goal up, worst first. Absent from an HQ that does not say. */
+  blockers?: { step: string; why: string; next: string; you: boolean }[]
   next: string | null
   updated_at: number | null
 }

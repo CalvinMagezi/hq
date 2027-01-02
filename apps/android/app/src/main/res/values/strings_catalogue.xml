@@ -8121,6 +8121,7 @@
     <string name="goals_now_met">Done. Every part passed its check.</string>
     <string name="goals_now_dropped">Dropped</string>
     <string name="goals_now_nothing_needed">You have nothing to do.</string>
+    <string name="goals_blockers">What is holding it up</string>
     <string name="goals_updated">Last update %1$s</string>
     <string name="goals_progress">Progress</string>
     <string name="goals_parts_done">%1$s of %2$s parts done</string>

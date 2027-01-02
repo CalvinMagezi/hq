@@ -1053,6 +1053,16 @@ pub fn add_helper(
     Ok(())
 }
 
+/// Hands a helper's place in its goal to the session that took its work over, so the goal goes on
+/// watching it. The move is not another start. Does nothing for a session no goal started.
+pub fn move_helper(conn: &Connection, from: &str, to: &str, now: i64) -> Result<()> {
+    let Some(old) = helper(conn, from)? else {
+        return Ok(());
+    };
+    end_helper(conn, from, now)?;
+    add_helper(conn, &old.goal_id, &old.task_id, to, &old.purpose, now)
+}
+
 /// Helpers of a goal that HQ has not closed.
 pub fn helpers(conn: &Connection, goal_id: &str) -> Result<Vec<Helper>> {
     let mut stmt = conn.prepare(

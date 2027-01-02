@@ -822,8 +822,9 @@ impl Look {
                     files: phase.files.get(&row.id).map(Vec::as_slice),
                 };
                 let held = sweep_alive(db, &row, seen, resolve, sweep).await;
-                // A helper waiting for its connection is not stuck.
-                if !held {
+                // A helper waiting for its connection is not stuck. A screen that could not be
+                // read this time says nothing, and must not start its stall clock again.
+                if !held && phase.screens.contains_key(&row.id) {
                     stall::check(
                         db,
                         &row,

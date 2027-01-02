@@ -190,3 +190,23 @@ fn only_the_planner_files_tasks_in_a_goal() {
         .to_string();
     assert!(err.contains("goal_post"), "{err}");
 }
+
+#[test]
+fn a_helper_that_moved_to_another_agent_is_still_the_goals_helper() {
+    let w = world();
+    let task = w.task("tk-1", false);
+    w.db.with_conn(|c| {
+        add_helper(c, &w.goal.id, &task, "hs-old", "work", NOW)?;
+        count_start(c, &w.goal.id)?;
+        move_helper(c, "hs-old", "hs-new", NOW + 60)?;
+        move_helper(c, "hs-nobodys", "hs-other", NOW + 60)?;
+        let open: Vec<String> = helpers(c, &w.goal.id)?
+            .into_iter()
+            .map(|h| h.session_id)
+            .collect();
+        assert_eq!(open, ["hs-new"]);
+        assert_eq!(require(c, &w.goal.id)?.starts_used, 1, "a move is no start");
+        Ok(())
+    })
+    .unwrap();
+}
