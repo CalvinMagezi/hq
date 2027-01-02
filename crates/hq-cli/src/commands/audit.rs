@@ -23,8 +23,8 @@ pub fn run(config: &HqConfig, days: Option<i64>, json: bool) -> Result<()> {
     let db = Database::open(&config.db_path())?;
     let days = days.unwrap_or(DEFAULT_DAYS).max(1);
     let now = chrono::Utc::now().timestamp();
-    let known = catalogue_tool_names(config, &db);
-    let report = db.with_conn(|c| audit_report(c, now, days, &known))?;
+    let (known, chat) = catalogue_tool_names(config, &db);
+    let report = db.with_conn(|c| audit_report(c, now, days, &known, &chat))?;
     let mut out = std::io::stdout();
     if json {
         writeln!(out, "{}", serde_json::to_string_pretty(&report)?)?;
@@ -34,8 +34,8 @@ pub fn run(config: &HqConfig, days: Option<i64>, json: bool) -> Result<()> {
     Ok(())
 }
 
-/// Every tool name the catalogue builds for either surface.
-fn catalogue_tool_names(config: &HqConfig, db: &Database) -> Vec<String> {
+/// Every tool name the catalogue builds: for either surface, and for the chat alone.
+fn catalogue_tool_names(config: &HqConfig, db: &Database) -> (Vec<String>, Vec<String>) {
     let vault_path = config.vault_path.clone();
     let db = Arc::new(db.clone());
     let mut names = BTreeSet::new();
@@ -66,10 +66,12 @@ fn catalogue_tool_names(config: &HqConfig, db: &Database) -> Vec<String> {
             history: FileHistory::default(),
         },
     );
-    for tool in build_tools(&services) {
-        names.insert(tool.name().to_string());
-    }
-    names.into_iter().collect()
+    let chat: BTreeSet<String> = build_tools(&services)
+        .iter()
+        .map(|tool| tool.name().to_string())
+        .collect();
+    names.extend(chat.iter().cloned());
+    (names.into_iter().collect(), chat.into_iter().collect())
 }
 
 /// Render the report as plain text counts only.
@@ -126,6 +128,24 @@ pub fn render_report(report: &AuditReport, out: &mut dyn Write) -> Result<()> {
         }
     }
     writeln!(out)?;
+    let owner = &report.owner;
+    writeln!(
+        out,
+        "Your own chats: records cover {} of the {} days. Calls: {}. By helpers and other agents, left out: {}.",
+        owner.recorded_days, report.days, owner.calls, owner.other_calls
+    )?;
+    for (head, names) in [
+        ("Worked on two or more days", &owner.repeated),
+        ("Worked on one day", &owner.one_day),
+        ("Called, never did anything", &owner.no_result),
+        ("Not called", &owner.not_called),
+    ] {
+        writeln!(out, "\n  {head} ({}):", names.len())?;
+        for name in names {
+            writeln!(out, "    {name}")?;
+        }
+    }
+    writeln!(out)?;
     writeln!(
         out,
         "Counts only, read on this machine. Nothing was sent anywhere."
@@ -156,6 +176,14 @@ mod tests {
                 day: "2026-12-22".into(),
                 calls: 2,
             }],
+            owner: hq_db::tool_usage_audit::OwnerUse {
+                recorded_days: 7,
+                calls: 3,
+                other_calls: 1,
+                one_day: vec!["vault_read".into()],
+                not_called: vec!["books".into()],
+                ..Default::default()
+            },
         };
         let mut out = Vec::new();
         render_report(&report, &mut out).unwrap();
@@ -164,6 +192,8 @@ mod tests {
         assert!(text.contains("git_commit"));
         assert!(text.contains("native_chat"));
         assert!(text.contains("2026-12-22"));
+        assert!(text.contains("Worked on one day (1):\n    vault_read"));
+        assert!(text.contains("Not called (1):\n    books"));
         assert!(text.contains("Counts only"));
         assert!(!text.contains("/home/"));
         assert!(!text.contains("secret message"));
@@ -177,7 +207,8 @@ mod tests {
             ..HqConfig::default()
         };
         let db = Database::open(&config.db_path())?;
-        let names = catalogue_tool_names(&config, &db);
+        let (names, chat) = catalogue_tool_names(&config, &db);
+        assert!(chat.iter().all(|c| names.contains(c)) && chat.len() < names.len());
         assert!(names.iter().any(|n| n == "vault_search"), "{names:?}");
         assert!(names.iter().any(|n| n == "hq_presence"), "{names:?}");
         assert!(names.len() > 30, "{}", names.len());
@@ -202,7 +233,7 @@ mod tests {
                          'permission denied: /srv/private/note.md', 'denied')",
                 [now],
             )?;
-            let report = audit_report(c, now, 7, &["vault_read".into(), "never_tool".into()])?;
+            let report = audit_report(c, now, 7, &["vault_read".into(), "never_tool".into()], &[])?;
             let mut out = Vec::new();
             render_report(&report, &mut out)?;
             let text = String::from_utf8(out)?;

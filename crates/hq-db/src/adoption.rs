@@ -49,6 +49,72 @@ pub fn owner_tool_use(conn: &Connection, from: i64, until: i64) -> Result<Vec<To
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
+/// The owner's calls of one tool that ended one way, on one UTC day.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CallOutcome {
+    pub tool: String,
+    /// The tag of what the call did, or [`NO_OUTCOME`]; `None` where the row says nothing.
+    pub operation: Option<String>,
+    pub success: bool,
+    /// The fixed failure class of a failed call (`tool_usage::classify_error`).
+    pub error_class: Option<String>,
+    /// Days since the epoch.
+    pub day: i64,
+}
+
+/// Every way the owner's own calls in `[from, until)` ended, one row per tool, operation,
+/// outcome and day. Unlike [`owner_tool_use`] it keeps the calls that failed or did nothing.
+pub fn owner_call_outcomes(conn: &Connection, from: i64, until: i64) -> Result<Vec<CallOutcome>> {
+    let mut stmt = conn.prepare(
+        "SELECT tool_name, operation, success, error_class, timestamp / ?4 AS day FROM tool_usage
+          WHERE agent_name = ?1 AND timestamp >= ?2 AND timestamp < ?3
+          GROUP BY tool_name, operation, success, error_class, day
+          ORDER BY tool_name, day",
+    )?;
+    let rows = stmt.query_map(params![OWNER_AGENT, from, until, DAY_SECS], |r| {
+        Ok(CallOutcome {
+            tool: r.get(0)?,
+            operation: r.get(1)?,
+            success: r.get(2)?,
+            error_class: r.get(3)?,
+            day: r.get(4)?,
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// What the call records of a window cover: the denominator of any claim about use.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CallCoverage {
+    /// Days of the window since the first call HQ ever recorded.
+    pub recorded_days: i64,
+    /// Calls by the owner's own sessions.
+    pub owner_calls: u64,
+    /// Calls by sub-agents, helpers and outside MCP clients, which are not counted as use.
+    pub other_calls: u64,
+}
+
+pub fn call_coverage(conn: &Connection, now: i64, days: i64) -> Result<CallCoverage> {
+    let from = now - days * DAY_SECS;
+    let first: Option<i64> =
+        conn.query_row("SELECT MIN(timestamp) FROM tool_usage", [], |r| r.get(0))?;
+    let recorded_days = first.map_or(0, |at| {
+        let covered = (now - at.max(from)).max(0);
+        ((covered + DAY_SECS - 1) / DAY_SECS).clamp(1, days)
+    });
+    let (owner, other): (i64, i64) = conn.query_row(
+        "SELECT COALESCE(SUM(agent_name = ?1), 0), COALESCE(SUM(agent_name <> ?1), 0)
+           FROM tool_usage WHERE timestamp >= ?2 AND timestamp <= ?3",
+        params![OWNER_AGENT, from, now],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    Ok(CallCoverage {
+        recorded_days,
+        owner_calls: owner.max(0) as u64,
+        other_calls: other.max(0) as u64,
+    })
+}
+
 /// The ways the owner's own sessions have ever used each of `tools`, as `(tool, operation)`.
 /// A tool marked `tagged` answers with every distinct operation it has; for the others one indexed
 /// lookup that stops at the first row is enough, so this is cheap enough to run for every session.
