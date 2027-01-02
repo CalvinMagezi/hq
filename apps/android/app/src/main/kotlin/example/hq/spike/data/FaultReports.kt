@@ -21,6 +21,11 @@ object FaultReports {
     private const val OURS = "example.hq."
     private const val DAY_MS = 86_400_000L
 
+    /** What HQ itself, and not this app, did wrong. HQ words these two apart from an app crash (`kept/release.rs`). */
+    const val HQ_STOPPED = "HQ stopped"
+    const val HQ_SLOW = "HQ slow to start"
+    private const val SHORT_RUN_MS = 60_000L
+
     data class Fault(val what: String, val place: String, val build: String)
 
     fun describe(error: Throwable, build: String): Fault {
@@ -45,9 +50,36 @@ object FaultReports {
         }
     }
 
+    @Synchronized
     fun keep(filesDir: File, fault: Fault) {
         val line = listOf(fault.what, fault.place, fault.build).joinToString("\t") { it.replace('\t', ' ').replace('\n', ' ') }
         File(filesDir, FILE).writeText((lines(filesDir) + line).takeLast(KEPT).joinToString("\n"))
+    }
+
+    /**
+     * HQ ended without anyone asking it to. [code] is what it exited with (128 plus the signal when one killed it), or null when it
+     * could not be started at all. The place holds no `.`, `/` or `:`, which HQ would read as a file name.
+     */
+    fun hqStopped(filesDir: File, code: Int?, ranMs: Long) {
+        val place = when {
+            code == null -> "it could not be started"
+            ranMs < SHORT_RUN_MS -> "it ended while starting, code $code"
+            else -> "it ended while running, code $code"
+        }
+        keepQuietly(filesDir, Fault(HQ_STOPPED, place, BuildConfig.VERSION_NAME))
+    }
+
+    /** Android would not let the app start HQ again after an update or a phone restart. */
+    fun hqNotRestarted(filesDir: File) =
+        keepQuietly(filesDir, Fault(HQ_STOPPED, "Android refused to start it after an update or a restart", BuildConfig.VERSION_NAME))
+
+    /** HQ answered in the end, after a long wait; [step] is the furthest of the four start steps seen before it did. */
+    fun hqSlow(filesDir: File, step: Int) =
+        keepQuietly(filesDir, Fault(HQ_SLOW, "over two minutes, waiting longest after step $step of 4", BuildConfig.VERSION_NAME))
+
+    /** A report that cannot be written, on a full phone say, must not take down what was reporting it. */
+    private fun keepQuietly(filesDir: File, fault: Fault) {
+        runCatching { keep(filesDir, fault) }
     }
 
     fun waiting(filesDir: File): List<Fault> = lines(filesDir).mapNotNull { line ->

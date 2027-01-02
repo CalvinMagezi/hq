@@ -181,6 +181,26 @@ fn a_phone_app_freeze_is_told_as_a_freeze() {
 }
 
 #[test]
+fn hq_stopping_on_the_phone_is_told_as_hq_and_not_the_app() {
+    let db = db();
+    let stop = Report {
+        kind: "app_crash".into(),
+        what: "HQ stopped".into(),
+        place: "it ended while starting, code 137".into(),
+        screen: String::new(),
+    };
+    record(&db, &stop, "main.7", NOW).unwrap();
+    pass(&db, "main.7", NOW + 60).unwrap();
+    let body = &items(&db)[0].body;
+    assert!(
+        body.contains(
+            "HQ on the phone stopped by itself once: it ended while starting, code 137, first on main.7."
+        ),
+        "{body}"
+    );
+}
+
+#[test]
 fn a_route_twice_as_slow_as_the_week_before_is_told_and_the_old_speed_is_what_counts() {
     let db = db();
     route(&db, NOW - 3 * DAY, 100, 200, 0);

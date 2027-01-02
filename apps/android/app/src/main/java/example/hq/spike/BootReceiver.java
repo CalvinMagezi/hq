@@ -15,6 +15,7 @@ public class BootReceiver extends BroadcastReceiver {
             Log.i(HubService.TAG, "start accepted");
         } catch (Exception e) {
             Log.e(HubService.TAG, "start refused: " + e);
+            example.hq.spike.data.FaultReports.INSTANCE.hqNotRestarted(c.getFilesDir());
         }
     }
 }

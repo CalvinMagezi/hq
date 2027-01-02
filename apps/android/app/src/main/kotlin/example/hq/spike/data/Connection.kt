@@ -44,16 +44,22 @@ data class ConnectionInputs(
 object ConnectionRules {
     /** HQ counts as stopped when its start step has not moved for the longer of this and twice its usual start (A7). */
     const val STUCK_FLOOR_MS = 60_000L
+    /** The floor once the hub service is up and hq is alive or being got ready: until then it is slow, not stopped. */
+    const val SLOW_CEILING_MS = 5 * 60_000L
     /** "You're offline" only after this long with no validated network (wave-4/01-offline.md rule 7). */
     const val OFFLINE_AFTER_MS = 3_000L
     /** The AI state clears by itself after this long without a new failure (rule 8). */
     const val AI_STATE_MS = 10 * 60_000L
 
-    /** Stopped: the process ended, or its start has not moved for max(60 s, 2 x the usual start). No fixed timer. */
+    /**
+     * Stopped: the process ended; or the hub service has not come up for max(60 s, 2 x the usual start); or a live start has
+     * not moved for max(5 min, 2 x the usual start). A start that is only slow stays Starting, which offers Restart.
+     */
     fun stuck(i: ConnectionInputs): Boolean {
         if (!i.processAlive) return true
         val moved = i.stepMovedAtMs ?: return false
-        val limit = maxOf(STUCK_FLOOR_MS, 2 * (i.usualStartMs ?: 0L))
+        val floor = if (i.startStep == 0) STUCK_FLOOR_MS else SLOW_CEILING_MS
+        val limit = maxOf(floor, 2 * (i.usualStartMs ?: 0L))
         return i.nowMs - moved >= limit
     }
 

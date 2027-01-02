@@ -16,6 +16,7 @@ got worse. It proposes. It does not fix, buy or add anything by itself.
 |------|--------------------|---------------|
 | HQ panicked | `panics.log` in HQ's folder, written by the panic hook (place and build, never the message) | once |
 | Phone app crashed, stalled or hit a native crash | the app writes it down and sends it when HQ answers | once |
+| HQ on the phone stopped by itself, or took over two minutes to answer | the app writes down the exit code or the start step and sends it when HQ answers | once |
 | A web page hit an error | the page sends it | from the third time |
 | A screen got slower | read times per API route: last day against the week before | at least twice as slow and half a second more |
 | A route or a tool fails more | the same comparison, for failures | a clear rise, never one or two |

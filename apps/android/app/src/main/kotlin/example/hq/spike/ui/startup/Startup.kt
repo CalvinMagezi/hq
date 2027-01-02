@@ -23,6 +23,8 @@ object StartRules {
     const val STEPS = 4
     const val SLOW_FLOOR_S = 30L
     const val STILL_OPENING_S = 60L
+    private const val SLOW_REPORT_MS = 120_000L
+    private const val SLOW_REPORT_LOOKS = 30
     const val LOW_SPACE_BYTES = 200_000_000L
     const val USUAL_ROUND_S = 5L
     const val USUAL_KEPT = 5
@@ -55,7 +57,10 @@ object StartRules {
     /** Past twice the usual time and never before 30 s. */
     fun slow(seconds: Long, usualSeconds: Long?): Boolean = usualSeconds != null && seconds >= SLOW_FLOOR_S && seconds > 2 * usualSeconds
 
-    fun stillOpening(seconds: Long, step: Int): Boolean = step == 3 && seconds >= STILL_OPENING_S
+    fun stillOpening(seconds: Long, step: Int): Boolean = step >= 3 && seconds >= STILL_OPENING_S
+
+    /** A wait worth telling HQ about: over two minutes of the phone awake, through which HQ was really being asked. */
+    fun worthReporting(waitedMs: Long, looks: Int): Boolean = waitedMs >= SLOW_REPORT_MS && looks >= SLOW_REPORT_LOOKS
 
     fun almostFull(freeBytes: Long?): Boolean = freeBytes != null && freeBytes < LOW_SPACE_BYTES
 
