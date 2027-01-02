@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { askForTalk, MIRROR_KEY, MIRROR_WORDS_KEY, takeMirrorWords, TALK_PATH } from './mirror'
+import { askForTalk, MIRROR_KEY, MIRROR_WORDS_KEY, mirrorLinkLine, takeMirrorWords, TALK_PATH } from './mirror'
 
 const g = globalThis as unknown as Record<string, unknown>
 
@@ -44,4 +44,16 @@ test('asking for a talk goes to the path the app takes for itself', () => {
   g.window = { location: { assign: (path: string) => void asked.push(path) } }
   askForTalk()
   expect(asked).toEqual([TALK_PATH])
+})
+
+describe('the connection line', () => {
+  test('names the road and the round trip', () => {
+    expect(mirrorLinkLine({ path: 'direct', rtt_ms: 12, heard_secs: 1 })).toBe('Connection: direct to your phone, 12 ms.')
+    expect(mirrorLinkLine({ path: 'relay', rtt_ms: 340, heard_secs: 1 })).toBe('Connection: through a relay, 340 ms.')
+  })
+
+  test('says when the phone was last reached', () => {
+    expect(mirrorLinkLine({ path: 'none', rtt_ms: null, heard_secs: null })).toBe('Not connected to your phone right now.')
+    expect(mirrorLinkLine({ path: 'none', rtt_ms: null, heard_secs: 200 })).toBe('Not connected to your phone. Last reached 3 min ago.')
+  })
 })
