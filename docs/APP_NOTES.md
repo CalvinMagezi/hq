@@ -1,3 +1,10 @@
+---
+audience: owner
+order: 89
+summary: "Give one of your own apps a key to read chosen folders and send notes back, and nothing else."
+updated: 2027-01-02
+---
+
 # Apps that read notes
 
 Another app of your own, on the same device as HQ or on a phone or tablet that shows your HQ, can
@@ -8,7 +15,8 @@ routes and nothing else in HQ: no chat, no tasks, no tools, no other note.
 
 Settings, Apps that read notes. Give the app a name, tick the folders it may read, and choose the
 folder it saves into (`Notebooks/Inbox/<name>` unless you change it). HQ shows the key once and
-keeps only its SHA-256. Remove the key there and the app stops at once. Notes it sent stay.
+keeps only its SHA-256. Remove the key there and the app stops at once. Notes it sent stay. A key
+shown as on hold is refused: remove it and make a new one.
 
 ## What a key can do
 

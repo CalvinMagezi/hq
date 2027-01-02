@@ -13,6 +13,8 @@ export interface AppKey {
   /** Unix seconds. */
   created_at: number
   last_used_at: number | null
+  /** Why the key is on hold. A held key is refused. */
+  hold: string | null
 }
 
 export interface NewAppKey {

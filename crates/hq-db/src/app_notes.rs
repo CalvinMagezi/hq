@@ -26,6 +26,8 @@ pub struct AppKey {
     pub include_private: bool,
     pub created_at: i64,
     pub last_used_at: Option<i64>,
+    /// Why the key is on hold. A held key is refused.
+    pub hold: Option<String>,
 }
 
 /// A key just made: the only time the secret exists outside the app holding it.
@@ -104,7 +106,7 @@ pub fn create(
     Ok(Minted { id, key })
 }
 
-const COLUMNS: &str = "id, name, folders, inbox, include_private, created_at, last_used_at";
+const COLUMNS: &str = "id, name, folders, inbox, include_private, created_at, last_used_at, hold";
 
 fn read(row: &Row<'_>) -> rusqlite::Result<AppKey> {
     let folders: String = row.get(2)?;
@@ -117,6 +119,7 @@ fn read(row: &Row<'_>) -> rusqlite::Result<AppKey> {
         include_private: row.get(4)?,
         created_at: row.get(5)?,
         last_used_at: row.get(6)?,
+        hold: row.get(7)?,
     })
 }
 
@@ -134,11 +137,12 @@ pub fn delete(conn: &Connection, id: &str) -> Result<bool> {
     Ok(conn.execute("DELETE FROM app_note_keys WHERE id = ?1", [id])? > 0)
 }
 
-/// The SHA-256 of the key with this id, for the server proof.
+/// The SHA-256 of the key with this id, for the server proof and to check a key. None for a key on
+/// hold.
 pub fn key_hash(conn: &Connection, id: &str) -> Result<Option<[u8; 32]>> {
     let stored: Option<String> = conn
         .query_row(
-            "SELECT key_hash FROM app_note_keys WHERE id = ?1",
+            "SELECT key_hash FROM app_note_keys WHERE id = ?1 AND hold IS NULL",
             [id],
             |r| r.get(0),
         )
@@ -259,6 +263,17 @@ mod tests {
         assert_eq!(key_hash(&c, &made.id).unwrap(), Some(hash_key(&made.key)));
         assert!(delete(&c, &made.id).unwrap());
         assert!(verify(&c, &made.key, 1_000).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_key_on_hold_is_refused_and_still_listed() {
+        let c = db();
+        let made = create(&c, "App", &[], "Notebooks/Inbox/App", false, "secret", 1).unwrap();
+        c.execute("UPDATE app_note_keys SET hold = 'restored'", [])
+            .unwrap();
+        assert_eq!(verify(&c, &made.key, 2).unwrap(), None);
+        assert_eq!(key_hash(&c, &made.id).unwrap(), None);
+        assert_eq!(list(&c).unwrap()[0].hold.as_deref(), Some("restored"));
     }
 
     #[test]

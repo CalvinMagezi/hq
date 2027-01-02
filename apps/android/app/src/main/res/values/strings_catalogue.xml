@@ -8200,6 +8200,7 @@
     <string name="appnotes_reads_none">only the notes it sends</string>
     <string name="appnotes_saves">Saves into: %1$s</string>
     <string name="appnotes_private_on">Also reads notes marked private</string>
+    <string name="appnotes_on_hold">On hold. Remove it and make a new key.</string>
     <string name="appnotes_used">Last used: %1$s</string>
     <string name="appnotes_add_title">Add an app</string>
     <string name="appnotes_name">Name of the app</string>

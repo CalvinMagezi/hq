@@ -17,6 +17,7 @@ export function AppKeyRow({ appKey, nowMs, onRemove }: { appKey: AppKey; nowMs: 
     <li className="a-li">
       <div className="a-li-main">
         <b>{appKey.name}</b>
+        {appKey.hold && <span className="hq-outbox-line a-warn-t">{t('appnotes_on_hold')}</span>}
         <span className="hq-outbox-line">{t('appnotes_reads', { folders: reads })}</span>
         <span className="hq-outbox-line">{t('appnotes_saves', { folder: shortFolder(appKey.inbox) })}</span>
         {appKey.include_private && <span className="hq-outbox-line">{t('appnotes_private_on')}</span>}

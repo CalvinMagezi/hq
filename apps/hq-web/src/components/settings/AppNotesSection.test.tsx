@@ -14,6 +14,7 @@ const KEY = {
   include_private: false,
   created_at: 0,
   last_used_at: null,
+  hold: null,
 }
 
 describe('apps that read notes', () => {
@@ -27,6 +28,11 @@ describe('apps that read notes', () => {
   test('private notes are said when they are on', () => {
     const html = renderToStaticMarkup(<AppKeyRow appKey={{ ...KEY, include_private: true }} nowMs={0} onRemove={() => {}} />)
     expect(html).toContain(t('appnotes_private_on'))
+  })
+
+  test('a key on hold says so', () => {
+    const html = renderToStaticMarkup(<AppKeyRow appKey={{ ...KEY, hold: 'restored' }} nowMs={0} onRemove={() => {}} />)
+    expect(html).toContain(t('appnotes_on_hold'))
   })
 
   test('a new key is shown with the warning that it is shown once', () => {

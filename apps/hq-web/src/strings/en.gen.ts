@@ -5128,6 +5128,7 @@ export const en = {
   appnotes_reads_none: "only the notes it sends",
   appnotes_saves: "Saves into: {folder}",
   appnotes_private_on: "Also reads notes marked private",
+  appnotes_on_hold: "On hold. Remove it and make a new key.",
   appnotes_used: "Last used: {when}",
   appnotes_add_title: "Add an app",
   appnotes_name: "Name of the app",

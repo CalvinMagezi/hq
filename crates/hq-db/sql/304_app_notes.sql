@@ -8,7 +8,10 @@ CREATE TABLE app_note_keys (
     inbox           TEXT NOT NULL,
     include_private INTEGER NOT NULL DEFAULT 0,
     created_at      INTEGER NOT NULL,
-    last_used_at    INTEGER
+    last_used_at    INTEGER,
+    -- Why the key is on hold, if it is. A held key is refused: a database restored from a copy does
+    -- not know about a key removed after the copy was taken.
+    hold            TEXT
 );
 
 -- What an app sent to its inbox, so a resend never makes a second note and an edit made in HQ is
