@@ -61,6 +61,7 @@ const TITLES: Record<string, StringKey> = {
   '/settings/folders': 'row_folders',
   '/settings/access': 'row_access',
   '/settings/lockbox': 'row_lockbox',
+  '/settings/apps': 'row_app_notes',
   '/settings/memory': 'row_memory',
   '/settings/backup': 'row_backup',
 }

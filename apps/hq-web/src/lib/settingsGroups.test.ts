@@ -38,7 +38,7 @@ describe('the short Settings list (the board, 2026-12-06)', () => {
       'Tasks', 'Helpers', 'Computer screens', 'Computer terminals', 'Send to devices',
       'AI service and keys',
       'Notifications', 'Time zone', 'Install and version', 'Data used', 'Sign out this browser',
-      'What HQ may do', 'Folders helpers may use', 'Access', 'Lockbox', 'Activity',
+      'What HQ may do', 'Folders helpers may use', 'Access', 'Lockbox', 'Apps that read notes', 'Activity',
       'Backup and about',
     ])
     expect(JSON.stringify(settingsGroups(HERE))).not.toMatch(/claude/i)
