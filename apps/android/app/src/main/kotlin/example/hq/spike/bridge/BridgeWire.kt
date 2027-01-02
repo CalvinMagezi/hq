@@ -111,6 +111,8 @@ sealed interface BridgeEvent {
         override fun toString() = "FollowGiven(port=$port, token=[redacted])"
     }
     data class FollowStopped(val wasOpen: Boolean) : BridgeEvent
+    /** How the shown HQ is reached now: [path] is `direct`, `relay` or `none`, [rttMs] one round trip, [heardSecs] since it was last reached. */
+    data class FollowLink(val path: String, val rttMs: Long?, val heardSecs: Long?) : BridgeEvent
     /** The shown hub looks to need a move. [go] is `hand_over`, `take_over` or `none` (withdrawn); [text] is the plain words. */
     data class HubAdvice(val go: String, val why: String, val text: String) : BridgeEvent
     /** The phone [peer], let show this HQ, has since become the HQ itself at [term]: this phone steps aside. */
@@ -176,6 +178,7 @@ object BridgeWire {
             "hotspot_allowed" -> BridgeEvent.HotspotAllowed(o.optString("id"), o.optBoolean("allow"), o.optBoolean("restart"))
             "follow_given" -> BridgeEvent.FollowGiven(o.optInt("port"), o.optString("token"))
             "follow_stopped" -> BridgeEvent.FollowStopped(o.optBoolean("was_open"))
+            "follow_link" -> BridgeEvent.FollowLink(o.optString("path", "none"), o.longOrNull("rtt_ms"), o.longOrNull("heard_secs"))
             "hub_advice" -> BridgeEvent.HubAdvice(o.optString("move", "none"), o.optString("why"), o.optString("text"))
             "hub_moved" -> BridgeEvent.HubMoved(o.optString("peer"), o.optLong("term"))
             "handover_asked" -> BridgeEvent.HandoverAsked

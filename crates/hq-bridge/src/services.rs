@@ -367,6 +367,61 @@ struct Link {
     dial_failed_at: std::sync::Mutex<Option<tokio::time::Instant>>,
     /// Requests failing now, so the log says it once.
     outage: std::sync::Mutex<Option<Outage>>,
+    /// When the peer was last reached: a request got through, or a probe saw the connection open.
+    heard_at: std::sync::Mutex<Option<tokio::time::Instant>>,
+}
+
+/// How a forward reaches its peer at this moment.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LinkNow {
+    /// The kept connection goes straight to the peer.
+    pub direct: bool,
+    /// The host name of the relay the connection goes through, when it does.
+    pub relay: Option<String>,
+    /// The connection's own estimate of one round trip. `None` while there is no open connection.
+    pub rtt_ms: Option<u64>,
+    /// Seconds since the peer was last reached, by a request or an open connection. `None` before the first time.
+    pub heard_secs: Option<u64>,
+}
+
+/// A look at the one connection a forward keeps. Hand a clone to [`run_forward_probed`].
+#[derive(Clone, Default)]
+pub struct LinkProbe(Arc<Link>);
+
+impl LinkProbe {
+    /// Never waits: while a dial holds the connection there is no path to tell.
+    pub fn now(&self) -> LinkNow {
+        let heard_secs = self
+            .0
+            .heard_at
+            .lock()
+            .unwrap()
+            .map(|at| at.elapsed().as_secs());
+        let mut now = LinkNow {
+            heard_secs,
+            ..Default::default()
+        };
+        let Ok(slot) = self.0.conn.try_lock() else {
+            return now;
+        };
+        let Some(conn) = slot.as_ref().filter(|c| c.close_reason().is_none()) else {
+            return now;
+        };
+        let paths = conn.paths();
+        let Some(path) = paths.iter().find(|p| p.is_selected()) else {
+            return now;
+        };
+        match path.remote_addr() {
+            iroh::TransportAddr::Ip(_) => now.direct = true,
+            iroh::TransportAddr::Relay(url) => now.relay = url.host_str().map(str::to_string),
+            _ => return now,
+        }
+        now.rtt_ms = Some(u64::try_from(path.rtt().as_millis()).unwrap_or(u64::MAX));
+        // A stream held open for an hour opens no new one, so an open path counts as reaching the peer.
+        self.0.heard();
+        now.heard_secs = Some(0);
+        now
+    }
 }
 
 /// A run of failed requests. An app that shows the peer asks many times a minute while it is away,
@@ -377,6 +432,10 @@ struct Outage {
 }
 
 impl Link {
+    fn heard(&self) {
+        *self.heard_at.lock().unwrap() = Some(tokio::time::Instant::now());
+    }
+
     fn dialed(&self) {
         *self.dialed_at.lock().unwrap() = Some(tokio::time::Instant::now());
         *self.dial_failed_at.lock().unwrap() = None;
@@ -442,8 +501,21 @@ pub async fn run_forward(
     listener: impl Into<ForwardListener>,
     options: ForwardOptions,
 ) {
+    let probe = LinkProbe::default();
+    run_forward_probed(dialer, peer, service, listener, options, probe).await;
+}
+
+/// [`run_forward`], with a probe that tells how the peer is being reached while it runs.
+pub async fn run_forward_probed(
+    dialer: Dialer,
+    peer: String,
+    service: String,
+    listener: impl Into<ForwardListener>,
+    options: ForwardOptions,
+    probe: LinkProbe,
+) {
     let listener = listener.into();
-    let link = Arc::new(Link::default());
+    let link = probe.0;
     let permits = Arc::new(Semaphore::new(MAX_FORWARDED));
     loop {
         let Ok(permit) = permits.clone().acquire_owned().await else {
@@ -463,6 +535,7 @@ pub async fn run_forward(
         tokio::spawn(async move {
             match open_stream(&dialer, &peer, &service, &link, options).await {
                 Ok((send, recv)) => {
+                    link.heard();
                     if let Some((lasted, failed)) = link.request_passed() {
                         let secs = lasted.as_secs();
                         tracing::info!(%service, failed, secs, "bridge forward: working again");

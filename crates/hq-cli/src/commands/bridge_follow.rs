@@ -360,12 +360,14 @@ impl Control {
         }
         let listener = listen_on(FOLLOW_PORT).await?;
         let port = listener.local_addr()?.port();
-        let task = tokio::spawn(hq_bridge::run_forward(
+        let probe = hq_bridge::LinkProbe::default();
+        let task = tokio::spawn(hq_bridge::run_forward_probed(
             self.bridge.dialer(),
             peer,
             WEB.to_string(),
             listener,
             Default::default(),
+            probe.clone(),
         ));
         {
             let mut slots = self.slots.lock().unwrap();
@@ -373,6 +375,7 @@ impl Control {
                 old.abort();
             }
             slots.grant = Some((port, grant.web_token.clone()));
+            slots.link = Some(probe);
         }
         self.start_standby(peer_key.clone());
         self.start_hub_watch(peer_key);
@@ -396,6 +399,7 @@ impl Control {
         let (task, ask) = {
             let mut slots = self.slots.lock().unwrap();
             slots.grant = None;
+            slots.link = None;
             if let Some(watch) = slots.watch.take() {
                 watch.abort();
             }
