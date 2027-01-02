@@ -17,7 +17,9 @@ use super::types::{
 };
 
 const BLOCKER_LINE_MAX: usize = 240;
-const CANCEL_POLL: Duration = Duration::from_secs(5);
+/// How long a cancel made in the registry (by this or another process) may go unseen. One read by
+/// primary key per running helper.
+const CANCEL_POLL: Duration = Duration::from_secs(1);
 const TOUCH_INTERVAL_SECS: i64 = 5;
 const MISSING_PREFIXES: [&str; 3] = ["missing:", "deliverable_missing:", "not written"];
 const BLOCKER_PREFIXES: [&str; 5] = [
@@ -149,11 +151,33 @@ pub(super) struct Ledger {
     parent_turn_id: Option<String>,
     entries: HashMap<String, Entry>,
     emitted: Mutex<HashSet<String>>,
+    /// Set once every child has been settled, so dropping the ledger has nothing to do.
+    closed: AtomicBool,
     last_touch: Mutex<HashMap<String, i64>>,
 }
 
 fn now() -> i64 {
     chrono::Utc::now().timestamp()
+}
+
+/// A blocking plan dropped before it ended (Stop, Send now, a timeout above it) has nobody left to
+/// settle its children, and a row left running holds a helper slot. A detached plan is left alone,
+/// and so is every plan while HQ is stopping: the registry's recovery reports those as interrupted.
+impl Drop for Ledger {
+    fn drop(&mut self) {
+        if self.detached || crate::shutdown::is_stopping() {
+            return;
+        }
+        let Some(db) = &self.db else { return };
+        if self.closed.load(Ordering::Acquire) {
+            return;
+        }
+        for entry in self.entries.values() {
+            if let Err(e) = db.with_conn(|c| runs::cancel(c, &entry.run_id, now())) {
+                warn!(error = %e, "subagent runs: could not cancel an abandoned run");
+            }
+        }
+    }
 }
 
 impl Ledger {
@@ -217,8 +241,14 @@ impl Ledger {
             parent_turn_id: ctx.parent_turn_id.clone(),
             entries,
             emitted: Mutex::new(HashSet::new()),
+            closed: AtomicBool::new(false),
             last_touch: Mutex::new(HashMap::new()),
         })
+    }
+
+    /// Every child of the plan has been settled.
+    pub(super) fn close(&self) {
+        self.closed.store(true, Ordering::Release);
     }
 
     /// Whether the run was cancelled in the registry before it started.
@@ -494,6 +524,30 @@ mod slot_tests {
                 .await,
             Err(SlotWait::Cancelled)
         ));
+    }
+
+    #[test]
+    fn only_a_blocking_plan_dropped_unfinished_cancels_its_runs() {
+        for detached in [false, true] {
+            let db = Arc::new(Database::open_memory().unwrap());
+            let plan = ChildPlan::single(request("a", None));
+            let ledger = Ledger::open(
+                Some(db.clone()),
+                &plan,
+                &ChildExecContext::default(),
+                detached,
+            );
+            ledger.started("a", 60);
+            let run = ledger.run_id("a").unwrap();
+            drop(ledger);
+            let row = db.with_conn(|c| runs::get(c, &run)).unwrap().unwrap();
+            let expected = if detached {
+                runs::EXEC_RUNNING
+            } else {
+                runs::EXEC_CANCELLED
+            };
+            assert_eq!(row.exec_status, expected, "detached: {detached}");
+        }
     }
 
     #[test]

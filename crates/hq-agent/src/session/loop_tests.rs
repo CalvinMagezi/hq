@@ -15,6 +15,8 @@ use tokio_stream::StreamExt;
 
 use crate::session::SessionConfig;
 
+#[path = "cancel_tests.rs"]
+mod cancel_tests;
 #[path = "cut_reply_tests.rs"]
 mod cut_reply_tests;
 #[path = "loaded_tools_tests.rs"]

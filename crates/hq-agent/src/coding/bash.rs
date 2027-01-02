@@ -74,8 +74,7 @@ impl BashTool {
         };
         process
             .env_clear()
-            .envs(sanitized_env(&self.settings.env_passthrough))
-            .kill_on_drop(true);
+            .envs(sanitized_env(&self.settings.env_passthrough));
         Ok(process)
     }
 }
@@ -174,8 +173,9 @@ impl AgentTool for BashTool {
         };
         debug!(command = %hq_core::redact::loggable_command(command), timeout = timeout_secs, "executing bash command");
 
-        let result =
-            tokio::time::timeout(Duration::from_secs(timeout_secs), process.output()).await;
+        // A timeout or Stop ends everything the command started, not only the shell.
+        let run = hq_tools::output_of_group(&mut process);
+        let result = tokio::time::timeout(Duration::from_secs(timeout_secs), run).await;
         match result {
             Ok(Ok(output)) => Ok(format_output(&output, command)),
             Ok(Err(e)) => Ok(text_result(format!("Error executing command: {}", e))),
@@ -241,6 +241,57 @@ mod tests {
     use super::*;
 
     const SECRET: &str = "s3cr3tValueThatMustNeverBeLogged";
+
+    /// Gone, or a zombie that nothing is left to reap.
+    #[cfg(unix)]
+    async fn gone(pid: &str) -> bool {
+        for _ in 0..200 {
+            let state = std::process::Command::new("ps")
+                .args(["-o", "stat=", "-p", pid])
+                .output()
+                .unwrap();
+            let state = String::from_utf8_lossy(&state.stdout).trim().to_string();
+            if state.is_empty() || state.starts_with('Z') {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        false
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn stop_and_a_timeout_end_what_the_command_started() {
+        // A listener of its own, so the log call sites it shares with the test above stay live.
+        let (_logs, _guard) = hq_core::test_util::capture_logs();
+        // Unsandboxed, so the pid the shell reports is one this test can look up.
+        let tool = BashTool::new(BashSettings {
+            sandbox: hq_core::config::BashSandboxMode::Off,
+            ..BashSettings::default()
+        });
+        let dir = tempfile::tempdir().unwrap();
+        for (name, timeout) in [("stopped", 60), ("timed-out", 1)] {
+            let file = dir.path().join(name);
+            let command = format!("sleep 30 & echo $! > {}; wait", file.display());
+            let run = tool.execute("t", json!({"command": command, "timeout": timeout}));
+            if name == "stopped" {
+                let started = async {
+                    while std::fs::read_to_string(&file).map_or(true, |s| !s.ends_with('\n')) {
+                        tokio::time::sleep(Duration::from_millis(5)).await;
+                    }
+                };
+                // Dropping the call, as Stop does.
+                tokio::select! {
+                    _ = run => panic!("ended on its own"),
+                    () = started => {}
+                }
+            } else {
+                run.await.unwrap();
+            }
+            let pid = std::fs::read_to_string(&file).unwrap();
+            assert!(gone(pid.trim()).await, "{name}: the child is still running");
+        }
+    }
 
     #[tokio::test]
     async fn logs_never_carry_command_arguments_that_hold_secrets() {

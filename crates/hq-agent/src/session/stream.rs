@@ -94,6 +94,19 @@ pub(super) async fn wait_for_cancel(flag: &AtomicBool) {
     }
 }
 
+/// Run `work` unless the run is cancelled first, which drops it. The flag is looked at before
+/// `work` is first polled, so no request leaves after Stop.
+pub(super) async fn unless_cancelled<T>(
+    flag: &AtomicBool,
+    work: impl std::future::Future<Output = T>,
+) -> Option<T> {
+    tokio::select! {
+        biased;
+        () = wait_for_cancel(flag) => None,
+        done = work => Some(done),
+    }
+}
+
 /// Resolve when a steer message is dropped in, returning its text. Same
 /// polling shape as `wait_for_cancel`, for the same reason.
 async fn wait_for_steer(pending: &std::sync::Mutex<Option<String>>) -> String {
@@ -111,7 +124,9 @@ async fn wait_for_steer(pending: &std::sync::Mutex<Option<String>>) -> String {
 
 impl AgentSession {
     /// Begin one backend turn: build the request (with or without HQ tool
-    /// schemas), then start the normalized stream.
+    /// schemas), then start the normalized stream. `None` means the run was
+    /// cancelled first: a start or a retry wait in progress is dropped, and
+    /// nothing more is sent.
     ///
     /// Recoveries owned here, all strictly **before any output or tool
     /// side-effects**:
@@ -125,7 +140,7 @@ impl AgentSession {
         &mut self,
         hq_managed_tools: bool,
         want_stream: bool,
-    ) -> Result<BackendEventStream> {
+    ) -> Result<Option<BackendEventStream>> {
         let backend = self.backend.clone();
         // Only single backends get session-level retries; a chain fails over on
         // its own (retrying it here would duplicate that failover).
@@ -148,11 +163,12 @@ impl AgentSession {
             let backend_request = BackendRequest::from_chat_owned(request, want_stream);
             let ctx = self.session_context();
 
-            match hq_llm::SESSION_CONTEXT
-                .scope(ctx, backend.start(&backend_request))
-                .await
-            {
-                Ok(stream) => return Ok(stream),
+            let start = hq_llm::SESSION_CONTEXT.scope(ctx, backend.start(&backend_request));
+            let Some(started) = unless_cancelled(&self.cancel, start).await else {
+                return Ok(None);
+            };
+            match started {
+                Ok(stream) => return Ok(Some(stream)),
                 Err(BackendError::ContextOverflow(_)) => {
                     warn!(
                         "reactive compaction: context overflow at start, compacting and retrying"
@@ -163,9 +179,11 @@ impl AgentSession {
                     let retry_backend_request =
                         BackendRequest::from_chat_owned(retry_request, want_stream);
                     let retry_ctx = self.session_context();
-                    return hq_llm::SESSION_CONTEXT
-                        .scope(retry_ctx, backend.start(&retry_backend_request))
+                    let retry = hq_llm::SESSION_CONTEXT
+                        .scope(retry_ctx, backend.start(&retry_backend_request));
+                    return unless_cancelled(&self.cancel, retry)
                         .await
+                        .transpose()
                         .map_err(backend_error_to_anyhow);
                 }
                 Err(e) => {
@@ -183,7 +201,10 @@ impl AgentSession {
                                 delay_ms: delay.as_millis() as u64,
                                 error: e.to_string(),
                             });
-                            tokio::time::sleep(delay).await;
+                            let wait = tokio::time::sleep(delay);
+                            if unless_cancelled(&self.cancel, wait).await.is_none() {
+                                return Ok(None);
+                            }
                             attempt += 1;
                             continue;
                         }
