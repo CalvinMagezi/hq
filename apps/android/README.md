@@ -33,6 +33,11 @@ The APK is `app/build/outputs/apk/debug/app-debug.apk`. It is a debug build on p
 flag lets `adb shell run-as` place certificates, the Caddyfile and a restored vault in the app's
 private directory (those `run-as` commands below work on this build only). The cost is that anyone
 with `adb` access to an unlocked phone can run as the app, so keep USB debugging off when you are not using it.
+The keystore needs a key with alias `debug` and the password `android`, for store and key. Android's own
+`~/.android/debug.keystore` uses another alias, so the build fails with it. Make a throwaway one outside the
+repository: `keytool -genkeypair -keystore <path> -alias debug -storepass android -keypass android
+-keyalg RSA -keysize 2048 -validity 10000 -dname CN=test`.
+
 A debug build only updates a phone that runs a debug build signed with the same `-Phq.keystore`
 (keep that file and back it up); without it Gradle uses its own debug key, which suits CI and a throwaway emulator.
 
