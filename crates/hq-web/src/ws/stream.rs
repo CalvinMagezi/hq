@@ -57,6 +57,17 @@ pub(super) fn wanted(
             .unwrap_or(false)
 }
 
+/// How many jobs have a reply running now. One that only waits for its helpers takes no place:
+/// a long job must not stop the owner giving HQ the next one.
+pub(super) fn replying(db: &hq_db::Database, turns: &HashMap<String, ChatTurnSlot>) -> i64 {
+    turns.keys().filter(|t| is_stream(db, t)).count() as i64
+}
+
+/// Whether a helper of this job still has something to say.
+fn still_on_it(c: &rusqlite::Connection, thread_id: &str) -> anyhow::Result<bool> {
+    Ok(helpers_pending(c, thread_id)? || streams::helper_driven(c, thread_id)?)
+}
+
 /// Saves the message in the main chat with its card, and starts the reply in a new stream. The
 /// caller holds the turn lock, so two sends cannot both take the last place.
 pub(super) async fn start(
@@ -67,11 +78,7 @@ pub(super) async fn start(
     let Some(main) = req.thread_id.clone() else {
         return;
     };
-    let full = state
-        .db
-        .with_conn(streams::running_count)
-        .map_or(true, |n| n >= streams::MAX_RUNNING);
-    if full {
+    if replying(&state.db, turns) >= streams::MAX_RUNNING {
         intake::reject(state, &main, req.client_id.as_deref(), FULL_REASON, true);
         return;
     }
@@ -242,9 +249,21 @@ pub(super) fn report(
         let Some(stream) = streams::of(c, thread_id)?.filter(Stream::open) else {
             return Ok(None);
         };
-        // A reply that only started helpers is not the answer: that comes after them.
-        if matches!(end, End::Finished { waiting: false }) && helpers_pending(c, thread_id)? {
-            return Ok(None);
+        // A reply that only started helpers is not the answer: that comes after them. One that asks
+        // the owner something is shown in the main chat while the job goes on. Stop ends the reply,
+        // not the helpers, so their job stays open to report them.
+        if matches!(end, End::Finished { waiting: false } | End::Stopped)
+            && still_on_it(c, thread_id)?
+        {
+            let asks = reply
+                .filter(|_| matches!(end, End::Finished { .. }))
+                .map(|m| hq_db::chat::get_stored(c, thread_id, &m.message_id))
+                .transpose()?
+                .flatten()
+                .filter(asks_owner);
+            let Some(ask) = asks else { return Ok(None) };
+            let posted = post(c, &stream, streams::RUNNING, Some(&ask))?;
+            return Ok(Some((stream, streams::RUNNING, Some(posted), None)));
         }
         let status = match end {
             End::Finished { waiting: true } => streams::WAITING,
@@ -287,6 +306,17 @@ pub(super) fn report(
             None
         }
     }
+}
+
+/// Whether a reply leaves the owner something to answer.
+fn asks_owner(reply: &StoredMessage) -> bool {
+    crate::reply_notice::proposes_to_owner(&reply.message.content)
+        || reply
+            .meta
+            .as_ref()
+            .and_then(|m| m.get("quick_replies"))
+            .and_then(Value::as_array)
+            .is_some_and(|q| !q.is_empty())
 }
 
 /// Writes the stream's answer into the main chat, as a reply to the message that started it.
@@ -356,7 +386,7 @@ pub(crate) async fn at_work(state: &WsState) -> anyhow::Result<Vec<Value>> {
             // No reply of its own is running: it started a helper and waits to hear from it.
             let on_helper = !waiting
                 && slot.is_none()
-                && state.db.with_conn(|c| helpers_pending(c, &s.thread_id))?;
+                && state.db.with_conn(|c| still_on_it(c, &s.thread_id))?;
             Ok(json!({
                 "kind": "job",
                 "id": s.thread_id,
@@ -382,7 +412,7 @@ fn idle(state: &WsState, quiet_before: Option<&str>) -> Vec<(String, Option<Chat
             for stream in streams::unfinished(c)? {
                 let id = stream.thread_id;
                 if let Some(before) = quiet_before
-                    && (helpers_pending(c, &id)? || !streams::quiet_since(c, &id, before)?)
+                    && (still_on_it(c, &id)? || !streams::quiet_since(c, &id, before)?)
                 {
                     continue;
                 }
@@ -424,7 +454,7 @@ pub(crate) fn report_after_restart(state: &WsState) {
     for (thread_id, reply) in idle(state, None) {
         let pending = state
             .db
-            .with_conn(|c| helpers_pending(c, &thread_id))
+            .with_conn(|c| still_on_it(c, &thread_id))
             .unwrap_or(false);
         if !pending && !super::waiting_for_owner(&state.db, &thread_id) {
             report(

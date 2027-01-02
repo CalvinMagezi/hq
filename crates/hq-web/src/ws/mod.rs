@@ -59,6 +59,9 @@ mod topic_dispatch;
 mod topic_dispatch_tests;
 #[cfg(test)]
 mod topic_tests;
+mod worker;
+#[cfg(test)]
+mod worker_tests;
 use record::SharedRecord;
 pub(crate) use record::TurnRecord;
 use request::ADDS_TO_KEY;
@@ -1444,6 +1447,8 @@ impl ChatTurn {
             ..Default::default()
         });
         let Some(t) = &self.tid else { return };
+        // While the chat is still busy, so no reply to a helper starts here before it has moved.
+        worker::hand_off(&self.db, &self.tx, t, &self.record);
         let mut guard = self.turns.write().await;
         let removed = guard.get(t).is_some_and(|slot| slot.abort.id() == task_id)
             && guard.remove(t).is_some();

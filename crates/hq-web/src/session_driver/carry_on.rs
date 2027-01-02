@@ -18,6 +18,12 @@ const ASK_CHARS: usize = 400;
 const PROMISE_CHARS: usize = 700;
 /// Rows looked through for the owner's words, newest first.
 const MESSAGES_READ: usize = 40;
+/// The chat `?1`, and for a job the chat it came from up to where it left: the ask that started a
+/// job was written there. What was said there later is about other things.
+const OF_THIS_WORK: &str = "(thread_id = ?1 OR EXISTS(
+    SELECT 1 FROM work_streams w JOIN chat_messages f ON f.message_id = w.fork_message_id
+     WHERE w.thread_id = ?1 AND chat_messages.thread_id = w.home_thread
+       AND chat_messages.rowid <= f.rowid))";
 
 /// Whether this wake ends a helper's part, so the next step may be due. A prompt to answer or a
 /// check-in does not.
@@ -101,11 +107,11 @@ pub(super) fn owner_words(
 ) -> Vec<(String, String)> {
     let newest = db
         .with_conn(|c| {
-            let mut stmt = c.prepare(
+            let mut stmt = c.prepare(&format!(
                 "SELECT content, meta, created_at FROM chat_messages
-                 WHERE thread_id = ?1 AND role = 'user' AND off_record = 0 AND created_at > ?2
-                 ORDER BY created_at DESC, rowid DESC LIMIT ?3",
-            )?;
+                     WHERE {OF_THIS_WORK} AND role = 'user' AND off_record = 0 AND created_at > ?2
+                     ORDER BY created_at DESC, rowid DESC LIMIT ?3"
+            ))?;
             let rows = stmt
                 .query_map(
                     rusqlite::params![thread, since, MESSAGES_READ as i64],
@@ -150,11 +156,13 @@ fn own_words(state: &WsState, thread: &str, session: &str, since: &str) -> Optio
         .db
         .with_conn(|c| {
             Ok(c.query_row(
-                "SELECT content FROM chat_messages
-                 WHERE thread_id = ?1 AND role = 'assistant' AND created_at > ?2
+                &format!(
+                    "SELECT content FROM chat_messages
+                     WHERE {OF_THIS_WORK} AND role = 'assistant' AND created_at > ?2
                    AND instr(content, ?3) > 0
                    AND COALESCE(json_extract(meta, '$.driver.mode'), '') <> 'update'
-                 ORDER BY created_at, rowid LIMIT 1",
+                     ORDER BY created_at, rowid LIMIT 1"
+                ),
                 rusqlite::params![thread, since, session],
                 |r| r.get(0),
             )?)

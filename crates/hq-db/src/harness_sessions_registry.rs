@@ -364,11 +364,20 @@ pub fn set_owner(conn: &Connection, id: &str, thread: Option<&str>) -> Result<bo
 /// `drive_new`: one taken from another chat starts with Drive off, and a chat
 /// watching it again keeps its switch as the user left it. The SET expressions
 /// read the row before the update. Returns whether the session exists.
+///
+/// A job's helper stays its job's when the chat the job came from talks to it, so the owner can
+/// answer there. Once the job has ended that chat takes the helper back, Drive as it was.
 pub fn watch_from_chat(conn: &Connection, id: &str, thread: &str, drive_new: bool) -> Result<bool> {
     let n = conn.execute(
         "UPDATE harness_sessions SET
-             drive = CASE WHEN owner_thread = ?1 THEN drive WHEN owner_thread IS NULL THEN ?2 ELSE 0 END,
-             owner_thread = ?1
+             drive = CASE WHEN owner_thread = ?1 THEN drive WHEN owner_thread IS NULL THEN ?2
+                          WHEN owner_thread IN (
+                              SELECT thread_id FROM work_streams WHERE home_thread = ?1) THEN drive
+                          ELSE 0 END,
+             owner_thread = CASE WHEN owner_thread IN (
+                                SELECT thread_id FROM work_streams
+                                 WHERE home_thread = ?1 AND status IN ('running', 'waiting'))
+                            THEN owner_thread ELSE ?1 END
          WHERE id = ?3 AND origin <> 'desktop'",
         params![thread, drive_new, id],
     )?;

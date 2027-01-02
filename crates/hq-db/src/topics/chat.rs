@@ -96,10 +96,11 @@ pub fn front_thread(conn: &Connection, chat: Option<&str>) -> Result<Option<Stri
 }
 
 /// The chat that hears how something started from `chat` went: that chat when it is a live topic's
-/// own, else the main chat (also for a topic removed since).
+/// own or a job still at work, else the main chat (also for a topic removed since).
 pub fn report_thread(conn: &Connection, chat: Option<&str>) -> Result<String> {
     if let Some(thread) = chat
-        && topic_of(conn, thread)?.is_some()
+        && (topic_of(conn, thread)?.is_some()
+            || crate::streams::of(conn, thread)?.is_some_and(|s| s.open()))
     {
         return Ok(thread.to_string());
     }

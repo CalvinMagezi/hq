@@ -313,6 +313,11 @@ impl TurnRecord {
         self.off_record
     }
 
+    /// When this reply began, in milliseconds since 1970.
+    pub(super) fn began_ms(&self) -> u64 {
+        self.began.0
+    }
+
     /// Marks the turn as one that read the owner's screen text.
     pub(super) fn set_screen_taint(&mut self, source: Option<String>) {
         self.screen_taint = source;
