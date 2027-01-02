@@ -26,6 +26,13 @@ pub fn allows(
     if !cfg.is_open(&arg_str(args, "host")) {
         return false;
     }
+    // A file sent from one computer to another writes on the second: that one has to be open too.
+    if tool == crate::host_file::TOOL
+        && crate::host_file::sends(args)
+        && !cfg.is_open(&crate::host_file::dest_host_of(args))
+    {
+        return false;
+    }
     // A helper there can only run with no sandbox, which opening the computer is the yes to. Once
     // the chat has read a stranger's words, starting one asks again.
     if tool == crate::harness_session::unsandboxed::SPAWN_TOOL {

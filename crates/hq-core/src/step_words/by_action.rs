@@ -69,6 +69,7 @@ pub(super) const ON_COMPUTER: &[(&str, &str, &str, &str)] = &[
     ("host_read", "", "terminal_read_on", "terminal_read"),
     ("host_send", "", "helper_messaged_on", "helper_messaged"),
     ("host_file", "put", "file_sent_on", "file_sent"),
+    ("host_file", "send", "file_sent_on", "file_sent"),
     ("host_file", "", "file_got_on", "file_got"),
     (
         "computer_screen",

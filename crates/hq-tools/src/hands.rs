@@ -77,11 +77,15 @@ fn written(tool: &str, args: &Value) -> Vec<(String, bool)> {
             .flatten()
             .filter_map(|edit| file("disk", word(edit, "file_path"), false))
             .collect(),
-        "host_file" if word(args, "action") == "put" => {
+        "host_file" if matches!(word(args, "action"), "put" | "send") => {
             let replaces = args.get("replace").and_then(Value::as_bool) == Some(true);
-            file(word(args, "host"), word(args, "path"), replaces)
-                .into_iter()
-                .collect()
+            file(
+                &crate::host_file::dest_host_of(args),
+                &crate::host_file::dest_path_of(args),
+                replaces,
+            )
+            .into_iter()
+            .collect()
         }
         _ => Vec::new(),
     }
