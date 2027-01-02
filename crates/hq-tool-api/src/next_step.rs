@@ -97,7 +97,8 @@ fn listed_by(tool: &str) -> Option<&'static str> {
         | "vault_frontmatter_update"
         | "vault_export"
         | "vault_export_pdf"
-        | "canvas_look" => "vault_search",
+        | "canvas_look"
+        | "layout_study" => "vault_search",
         "file_deliver" | "look_at_image" | "ocr_extract_text" | "convert_to_markdown" => {
             "vault_list"
         }

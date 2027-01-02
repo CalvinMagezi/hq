@@ -239,6 +239,9 @@ const MAY_NAME_SUITE: &[&str] = &[
     "crates/hq-tools-office/src/open.rs",
     // `office_check`: the check an office note gets before it is called finished.
     "crates/hq-tools-office/src/check.rs",
+    // The layout study's comparison note, checked as a sheet note and exported to Excel: a test
+    // only, here because `hq-study` itself stays free of the suite.
+    "crates/hq-tools-office/tests/study_comparison.rs",
     "crates/hq-web/src/suite_api.rs",
     // The page pictures of a note (`hq_suite_adapter::look`), kept apart from `suite_api.rs`.
     "crates/hq-web/src/suite_pages.rs",

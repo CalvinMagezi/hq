@@ -1,9 +1,11 @@
 //! The canvas tools. `canvas` writes and changes the markup in a vault note and exports pictures;
 //! `canvas_look` shows what it looks like and what is wrong with it. The drawing is `hq-canvas`.
+//! `layout_study` compares options before they are built or bought; the sums are `hq-study`.
 
 mod look;
 mod note;
 mod shared;
+mod study;
 mod write;
 
 use std::path::PathBuf;
@@ -37,9 +39,12 @@ pub fn create_canvas_tools(vault: PathBuf, seam: Option<SharedSeam>) -> Vec<Box<
     vec![
         Box::new(CanvasTool {
             vault: vault.clone(),
-            seam,
+            seam: seam.clone(),
         }),
-        Box::new(CanvasLookTool { vault }),
+        Box::new(CanvasLookTool {
+            vault: vault.clone(),
+        }),
+        Box::new(study::StudyTool { vault, seam }),
     ]
 }
 
@@ -170,5 +175,7 @@ impl HqTool for CanvasLookTool {
     }
 }
 
+#[cfg(test)]
+mod study_tests;
 #[cfg(test)]
 mod tests;

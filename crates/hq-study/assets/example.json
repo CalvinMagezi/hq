@@ -1,0 +1,381 @@
+{
+  "schema": "hq.study.v1",
+  "title": "Pen options",
+  "site": "lab-01",
+  "site_entity_id": "01900000-0000-7000-8000-000000000100",
+  "measurements": [
+    {
+      "id": "pen.length",
+      "label": "Pen length",
+      "unit": "mm",
+      "value": 10000,
+      "method": "tape",
+      "observed": "2027-01-02",
+      "by": "demo-op",
+      "evidence": [
+        "as:pen-length-1"
+      ],
+      "uncertainty": 50
+    },
+    {
+      "id": "pen.width",
+      "label": "Pen width",
+      "unit": "mm",
+      "value": 8000,
+      "method": "tape",
+      "observed": "2027-01-02",
+      "by": "demo-op",
+      "evidence": [
+        "as:pen-width-1"
+      ],
+      "uncertainty": 50
+    },
+    {
+      "id": "fence.height",
+      "label": "Fence height",
+      "unit": "mm",
+      "value": 1200,
+      "method": "tape",
+      "observed": "2027-01-02",
+      "by": "demo-op",
+      "evidence": [
+        "as:fence-height-1"
+      ]
+    },
+    {
+      "id": "posts.rotten",
+      "label": "Rotten posts",
+      "unit": "count",
+      "value": 6,
+      "method": "count",
+      "observed": "2027-01-02",
+      "by": "demo-op",
+      "evidence": [
+        "as:posts-rotten-1"
+      ]
+    },
+    {
+      "id": "drain.run",
+      "label": "Drain run",
+      "unit": "mm"
+    }
+  ],
+  "prices": [
+    {
+      "id": "post",
+      "label": "Timber post",
+      "unit": "each",
+      "price": 12000,
+      "quoted": "2026-12-20",
+      "source": "made-up quote"
+    },
+    {
+      "id": "rail",
+      "label": "Rail, 4 m",
+      "unit": "each",
+      "price": 9000,
+      "quoted": "2026-12-20",
+      "source": "made-up quote"
+    },
+    {
+      "id": "sheet",
+      "label": "Roofing sheet",
+      "unit": "sheet",
+      "price": 38000,
+      "quoted": "2026-12-20",
+      "source": "made-up quote"
+    },
+    {
+      "id": "trough",
+      "label": "Water trough",
+      "unit": "each",
+      "price": 150000,
+      "quoted": "2026-12-20",
+      "source": "made-up quote"
+    },
+    {
+      "id": "pipe",
+      "label": "Drain pipe",
+      "unit": "m",
+      "price": 6000,
+      "quoted": "2026-12-20",
+      "source": "made-up quote"
+    },
+    {
+      "id": "gate",
+      "label": "Gate",
+      "unit": "each"
+    },
+    {
+      "id": "labour.day",
+      "label": "Labour",
+      "unit": "day",
+      "price": 20000,
+      "quoted": "2026-12-20",
+      "source": "made-up quote"
+    }
+  ],
+  "alternatives": [
+    {
+      "id": "current",
+      "name": "Current",
+      "assumptions": [
+        "Nothing is bought or built"
+      ],
+      "elements": [
+        {
+          "id": "fence",
+          "name": "Fence",
+          "kind": "fence",
+          "entity_id": "01900000-0000-7000-8000-000000000101",
+          "at": [
+            0,
+            0
+          ],
+          "size": [
+            "pen.length",
+            "pen.width",
+            "fence.height"
+          ]
+        },
+        {
+          "id": "trough",
+          "name": "Trough",
+          "kind": "box",
+          "at": [
+            500,
+            500
+          ],
+          "size": [
+            2000,
+            600,
+            500
+          ]
+        }
+      ]
+    },
+    {
+      "id": "minimal",
+      "name": "Minimal repair",
+      "assumptions": [
+        "Only the rotten posts are replaced",
+        "The rails can be used again"
+      ],
+      "elements": [
+        {
+          "id": "fence",
+          "name": "Fence",
+          "kind": "fence",
+          "entity_id": "01900000-0000-7000-8000-000000000101",
+          "at": [
+            0,
+            0
+          ],
+          "size": [
+            "pen.length",
+            "pen.width",
+            "fence.height"
+          ],
+          "items": [
+            {
+              "id": "posts",
+              "price": "post",
+              "qty": "posts.rotten"
+            },
+            {
+              "id": "labour",
+              "price": "labour.day",
+              "qty": "posts.rotten / 4",
+              "labour": true
+            }
+          ],
+          "task": "Replace the rotten posts"
+        },
+        {
+          "id": "trough",
+          "name": "Trough",
+          "kind": "box",
+          "at": [
+            500,
+            500
+          ],
+          "size": [
+            2000,
+            600,
+            500
+          ]
+        },
+        {
+          "id": "gate",
+          "name": "Gate",
+          "kind": "none",
+          "items": [
+            {
+              "id": "gate",
+              "price": "gate",
+              "qty": 1
+            }
+          ],
+          "task": "Hang the new gate",
+          "after": [
+            "fence"
+          ]
+        },
+        {
+          "id": "drain",
+          "name": "Drain",
+          "kind": "box",
+          "entity_id": "01900000-0000-7000-8000-000000000103",
+          "at": [
+            "pen.length",
+            0
+          ],
+          "size": [
+            "drain.run",
+            300,
+            200
+          ],
+          "items": [
+            {
+              "id": "pipe",
+              "price": "pipe",
+              "qty": "drain.run / 1000",
+              "waste_pct": 5
+            }
+          ],
+          "task": "Lay the drain pipe"
+        }
+      ]
+    },
+    {
+      "id": "expansion",
+      "name": "Expansion",
+      "values": {
+        "post_spacing": 2500,
+        "rails": 3
+      },
+      "assumptions": [
+        "4 m longer and 2 m wider than today",
+        "Posts every 2.5 m, three rails",
+        "A sheet covers 1.8 m2 of roof",
+        "One labourer sets 12 m of fence a day"
+      ],
+      "elements": [
+        {
+          "id": "fence",
+          "name": "Fence",
+          "kind": "fence",
+          "entity_id": "01900000-0000-7000-8000-000000000101",
+          "at": [
+            0,
+            0
+          ],
+          "size": [
+            "pen.length + 4000",
+            "pen.width + 2000",
+            "fence.height"
+          ],
+          "items": [
+            {
+              "id": "posts",
+              "price": "post",
+              "qty": "ceil(2*(w+d)/post_spacing)"
+            },
+            {
+              "id": "rails",
+              "price": "rail",
+              "qty": "2*(w+d)*rails/4000",
+              "waste_pct": 10
+            },
+            {
+              "id": "labour",
+              "price": "labour.day",
+              "qty": "2*(w+d)/12000",
+              "labour": true
+            }
+          ],
+          "task": "Build the longer fence"
+        },
+        {
+          "id": "shelter",
+          "name": "Shelter",
+          "kind": "roof",
+          "entity_id": "01900000-0000-7000-8000-000000000102",
+          "at": [
+            0,
+            0
+          ],
+          "size": [
+            6000,
+            "pen.width + 2000",
+            2400
+          ],
+          "items": [
+            {
+              "id": "sheets",
+              "price": "sheet",
+              "qty": "w*d/1800000",
+              "waste_pct": 5
+            },
+            {
+              "id": "posts",
+              "price": "post",
+              "qty": 4
+            },
+            {
+              "id": "labour",
+              "price": "labour.day",
+              "qty": 3,
+              "labour": true
+            }
+          ],
+          "task": "Roof the shelter",
+          "after": [
+            "fence"
+          ]
+        },
+        {
+          "id": "trough",
+          "name": "Trough",
+          "kind": "box",
+          "at": [
+            9000,
+            500
+          ],
+          "size": [
+            3000,
+            600,
+            500
+          ],
+          "items": [
+            {
+              "id": "trough",
+              "price": "trough",
+              "qty": 1
+            }
+          ],
+          "task": "Set the new trough",
+          "after": [
+            "fence"
+          ]
+        },
+        {
+          "id": "gate",
+          "name": "Gate",
+          "kind": "none",
+          "items": [
+            {
+              "id": "gate",
+              "price": "gate",
+              "qty": 1
+            }
+          ],
+          "task": "Hang the new gate",
+          "after": [
+            "fence"
+          ]
+        }
+      ]
+    }
+  ]
+}

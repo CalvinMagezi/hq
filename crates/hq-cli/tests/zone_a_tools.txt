@@ -24,6 +24,7 @@
 # task_bulk parks, unparks and restores with no card, as task_shelve, task_unshelve and task_restore do; applying an archive asks (needs_owner), with the whole list on the card, and an undo only reverses the caller's own batch.
 # initiative_merge is the owner's own tidy: it refuses every agent and helper, only counts unless told to apply, keeps every task and id, and undo takes it back.
 # canvas only writes a canvas note under the owner's own folders (never _ or . or instruction folders) and picture files under Exports/, and an edit keeps the text it replaces; canvas_look only saves the pictures it shows under Exports/Checks/. Nothing leaves the device.
+# layout_study only writes its study note under the owner's own folders (the canvas's path guard), a comparison note beside it and model files under Exports/, never over an earlier one; operate only words a task proposal or records a task id it is given, and creates no task. Nothing leaves the device.
 # app_test only keeps HQ's own list of areas and bugs for a test, writes one report note and one device-only item: it starts no helper and drives no browser, a tester's browser still asks as before, and a helper cannot end a whole test.
 # Add a line only after deciding the tool needs no approval.
 # pr_watch only reads pull request checks through the owner's computer and posts one chat line and one notification when they settle: no model call, at most 10 watches, closed to unattended turns (`requires_live_user_turn`), and the text it writes carries only repository names and numbers.
@@ -96,6 +97,7 @@ inbox_clear
 initiative_create
 initiative_merge
 initiative_shelve
+layout_study
 lockbox_call
 lockbox_from_file
 lockbox_request
