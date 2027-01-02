@@ -23,6 +23,8 @@ mod cut_reply_tests;
 mod loaded_tools_tests;
 #[path = "second_route_loop_tests.rs"]
 mod second_route_loop_tests;
+#[path = "usage_operation_tests.rs"]
+mod usage_operation_tests;
 
 #[test]
 fn builders_into_tool_calls_defaults_unparseable_arguments_to_an_empty_object() {

@@ -166,6 +166,12 @@ fn render_adoption(r: &AdoptionReport, out: &mut dyn Write) -> Result<()> {
         "  {month:<22}{} different things",
         r.first_month_distinct
     )?;
+    if r.first_month_partial {
+        writeln!(
+            out,
+            "                        older records do not say what was done, so both first figures are rough"
+        )?;
+    }
     match r.returned_week_four {
         Some(true) => writeln!(out, "  Week four:            used again")?,
         Some(false) => writeln!(out, "  Week four:            not used")?,
@@ -184,6 +190,16 @@ fn render_adoption(r: &AdoptionReport, out: &mut dyn Write) -> Result<()> {
     writeln!(out, "\nNever tried ({}):", r.never_used.len())?;
     for says in &r.never_used {
         writeln!(out, "  - {says}")?;
+    }
+    if !r.unknown_use.is_empty() {
+        writeln!(
+            out,
+            "\nCannot tell, older records only ({}):",
+            r.unknown_use.len()
+        )?;
+        for says in &r.unknown_use {
+            writeln!(out, "  - {says}")?;
+        }
     }
     writeln!(
         out,
@@ -303,6 +319,8 @@ mod tests {
             used_this_week: vec!["Find something you wrote down earlier".into()],
             used_last_week: 2,
             never_used: vec!["Read the text in a photo or a scanned page".into()],
+            unknown_use: vec!["Build a deck as a PowerPoint file".into()],
+            first_month_partial: true,
             ready: 10,
             first_month_distinct: 4,
             first_month_over: true,
@@ -329,6 +347,8 @@ mod tests {
         assert!(text.contains("1 this week, 3 last week"));
         assert!(text.contains("Used this week (1 of 10 ready; last week 2)"));
         assert!(text.contains("- Read the text in a photo"));
+        assert!(text.contains("Cannot tell, older records only (1):\n  - Build a deck"));
+        assert!(text.contains("both first figures are rough"));
         assert!(text.contains("Nothing was sent anywhere"));
         assert!(text.contains("- Keep a to-do list with due days: shown 2, yes 1, not now 1"));
         let json = r.to_json();

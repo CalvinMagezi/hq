@@ -312,6 +312,9 @@ pub struct AgentSession {
     pub(super) last_hinted: Vec<String>,
     /// The hinted tool whose schema went with the hint, until it is used.
     pub(super) ready_hint: std::sync::Mutex<Option<String>>,
+    /// Files made while the current message is worked on, so finishing one is not counted as
+    /// editing a document (`hq_tools::capabilities::operation`).
+    pub(super) turn_work: hq_tools::capabilities::operation::TurnWork,
     pub last_resolved_model: Option<String>,
     /// The backend that answered the current turn's last model call, which may be a fallback.
     /// Attested to tools (`hq_advise` asks a different model family than this one).
@@ -423,6 +426,7 @@ impl AgentSession {
             show_ask: None,
             last_hinted: Vec::new(),
             ready_hint: Default::default(),
+            turn_work: Default::default(),
             last_resolved_model: None,
             turn_backend: String::new(),
             session_id: uuid::Uuid::new_v4().to_string(),

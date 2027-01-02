@@ -179,19 +179,26 @@ impl AgentSession {
             }
         };
 
-        let result = crate::middleware_runtime::tap_tool_elapsed(
-            &tc.name,
-            hq_tools::advisor::observed(
-                &tc.id,
-                |event| self.emit(event),
-                tool.execute(&tc.id, self.attested_arguments(&tc.arguments)),
-            ),
-        )
-        .await;
+        let (result, performed) =
+            super::second_route::observing(crate::middleware_runtime::tap_tool_elapsed(
+                &tc.name,
+                hq_tools::advisor::observed(
+                    &tc.id,
+                    |event| self.emit(event),
+                    tool.execute(&tc.id, self.attested_arguments(&tc.arguments)),
+                ),
+            ))
+            .await;
         if let Ok(res) = &result {
             self.note_lease(&tc.name, res);
             self.stash_tool_pictures(&tc.id, res);
         }
+        // What the call did, for the capability counts: a fixed tag, never an argument.
+        let operation = result.as_ref().ok().and_then(|res| {
+            let text = res.content.first().map(|c| c.text.as_str());
+            self.turn_work
+                .operation(&tc.name, &tc.arguments, text.unwrap_or_default(), performed)
+        });
         // Record tool usage telemetry (non-fatal, fire-and-forget).
         if let Some(db) = self.telemetry_db.clone() {
             let agent_name = self.config.agent_name.clone();
@@ -221,6 +228,7 @@ impl AgentSession {
                             duration_ms,
                             result_bytes,
                             error_msg: error_msg.as_deref(),
+                            operation: operation.as_deref(),
                             at,
                         },
                     )

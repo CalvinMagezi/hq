@@ -156,6 +156,7 @@ impl AgentSession {
         image_parts: Vec<hq_core::types::ImageAttachment>,
     ) -> Result<SessionResult> {
         let skills = self.skill_note(text);
+        self.turn_work.clear();
 
         let hint = self.tool_hint_line(text).await;
         let plan = self.plan_note_for(text).await;

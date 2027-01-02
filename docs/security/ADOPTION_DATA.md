@@ -14,6 +14,9 @@ Anything derived from the person's own activity that describes how they use HQ:
 
 - which capabilities they have used and which they have never tried (`used` in
   `hq_tools::capabilities::Offer`);
+- what each tool call did, kept with the call (`tool_usage.operation`, migration 305): a fixed tag
+  such as `sheet`, `slides`, `template`, `done` or `none`, worked out on the device from the call
+  (`hq_tools::capabilities::operation`), never a file name, path, argument or message text;
 - the weekly numbers in `hq_tools::capabilities::adoption::AdoptionReport`: time to first useful
   result, capabilities used, corrections, active days, return in week four;
 - the weekly digest item built from them (source `adoption_digest`);
