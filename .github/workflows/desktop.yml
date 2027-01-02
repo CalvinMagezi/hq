@@ -144,10 +144,95 @@ jobs:
           workspaces: |
             .
 
+      # The compiler's messages become annotations on the run and a table in the job summary, so
+      # the failure can be read on the public run page. Nothing here prints an environment value.
       - name: Clippy (hq-desktop)
         shell: bash
-        run: cargo clippy -p hq-desktop --locked --all-targets -- -D warnings
+        run: |
+          set +e
+          cargo clippy -p hq-desktop --locked --all-targets --message-format=short -- -D warnings > clippy.txt 2>&1
+          code=$?
+          cat clippy.txt
+          grep -E '^[^ ]+:[0-9]+:[0-9]+: (error|warning)' clippy.txt | head -50 \
+            | sed -E 's#^([^:]+):([0-9]+):([0-9]+): (error|warning): (.*)$#::\4 file=\1,line=\2,col=\3::\5#'
+          {
+            echo "### Clippy (hq-desktop) on Windows: exit $code"
+            echo '```text'
+            grep -E '^(error|warning)' clippy.txt | head -200
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit $code
 
       - name: Tests (hq-desktop)
         shell: bash
         run: cargo test -p hq-desktop --locked
+
+  # The Windows app itself: the shell with its web view, built in release mode, packed as a zip
+  # with its SHA-256 and kept as a workflow artifact. Unsigned, like the macOS build; signing is a
+  # release step and is not set up here.
+  windows-app:
+    name: Windows app (clippy, build, zip)
+    runs-on: windows-2022
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: apps/desktop
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        shell: pwsh
+        run: |
+          rustup toolchain install $env:RUST_TOOLCHAIN --profile minimal --component clippy
+          rustup default $env:RUST_TOOLCHAIN
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            apps/desktop/src-tauri
+
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - run: bun run build:ui
+
+      - name: Shell (clippy)
+        working-directory: apps/desktop/src-tauri
+        shell: bash
+        run: cargo clippy --locked --release --all-targets -- -D warnings
+
+      - name: Build the app (release)
+        working-directory: apps/desktop/src-tauri
+        shell: bash
+        run: cargo build --locked --release --bin hq-desktop
+
+      - name: Package and checksum
+        id: pkg
+        shell: pwsh
+        run: |
+          $exe = 'src-tauri\target\release\hq-desktop.exe'
+          if (-not (Test-Path $exe)) { throw "the app was not built" }
+          $version = (Get-Content src-tauri\tauri.conf.json -Raw | ConvertFrom-Json).version
+          $short = "$env:GITHUB_SHA".Substring(0, 7)
+          $name = "hq-desktop-$version-$short-windows-x86_64"
+          New-Item -ItemType Directory -Force "dist\$name" | Out-Null
+          Copy-Item $exe "dist\$name\AgentHQ.exe"
+          Set-Content "dist\$name\README.txt" "AgentHQ for Windows, unsigned. Windows may warn that the publisher is unknown. The terminal host and the updater are not on Windows yet (docs/DESKTOP.md)."
+          Compress-Archive -Path "dist\$name\*" -DestinationPath "dist\$name.zip"
+          $hash = (Get-FileHash "dist\$name.zip" -Algorithm SHA256).Hash.ToLower()
+          [IO.File]::WriteAllText("dist\$name.zip.sha256", "$hash  $name.zip`n")
+          "SHA-256 $hash $name.zip" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding ascii
+          "name=$name" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding ascii
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hq-desktop-windows-x86_64
+          path: |
+            apps/desktop/dist/*.zip
+            apps/desktop/dist/*.sha256
+          if-no-files-found: error
+          retention-days: 30
