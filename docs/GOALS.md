@@ -120,6 +120,11 @@ A goal does not wait for you to notice that something stopped it.
   the step, and a retry goes to a different agent where there is one.
 - **No helper can start** for half an hour with nothing running: you get one card. HQ keeps trying.
 - **A held goal whose card was closed** without an answer asks again after 6 hours.
+- **A helper stopped at a usage limit or a refused sign-in** is first moved to another agent with
+  the same work, which the goal goes on watching. If its screen is still there after 15 minutes, it
+  is stopped and its step goes to another one. With nothing changed, that start is not counted.
+- **A helper that did nothing** for 20 minutes (screen unchanged, no file changed, nothing posted)
+  is stopped and its step goes to another one.
 - **A helper that shows nothing** for 2 hours, its screen unchanged while its computer can be seen,
   is stopped and its step goes to another one. A helper at it for 4 hours with a moving screen is
   left to work, and HQ mentions it once.
@@ -133,10 +138,17 @@ A goal does not wait for you to notice that something stopped it.
   While a helper is still listed as working, a card offers more and nothing is stopped. With none
   left, the goal pauses, and its card says what Resume gives.
 
+## What is holding it up
+
+The goal's page, `goal_get` and HQ's chat updates name what is in the way of each step or part: why,
+what happens next, and whether it is on you. A computer that cannot be reached is yours to wake.
+
 ## Who checks the work
 
 A finished step is checked by a model of another family than the one that did it, when you have set
-one up in `tasks.verification.reviewers`. With only one, that one checks.
+one up in `tasks.verification.reviewers`. With only one, that one checks. The checker also reads
+HQ's own record of which agents it started on each step, so a step that asks for an independent
+review can be shown to have had one.
 
 ## Adding an outside agent
 

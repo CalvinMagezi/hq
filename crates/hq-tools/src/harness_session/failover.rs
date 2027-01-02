@@ -1293,6 +1293,7 @@ fn finish_move(
             }
             registry::record_event(conn, &new2, EVENT_FROM, "hq", Some(&from_detail))?;
             registry::record_event(conn, &old_id, EVENT_TO, "hq", Some(&to_detail))?;
+            hq_db::goals::move_helper(conn, &old_id, &new2, now)?;
             if let Some(task) = &task {
                 hq_db::tasks::add_comment(conn, task, "harness-session", &comment, None)?;
             }

@@ -393,6 +393,18 @@ async fn driver_failover_keeps_the_same_clean_worktree_for_the_replacement() {
 async fn a_helper_that_failed_before_any_work_moves_to_the_next_lane() {
     let db = Arc::new(Database::open_memory().unwrap());
     let row = failed_session(&db, "hs-old");
+    let goal = db
+        .with_conn(|c| {
+            let spec = hq_core::goal::Spec::parse(&json!({
+                "title": "A faster login", "why": "Fewer people give up",
+                "done": [{"text": "it is rate limited", "check": "judged"}], "ends_in_days": 30,
+            }))
+            .unwrap();
+            let goal = hq_db::goals::insert(c, &spec, hq_core::goal::State::Ready, None, 1)?;
+            hq_db::goals::add_helper(c, &goal.id, "tk-1", "hs-old", "work", 1)?;
+            Ok(goal.id)
+        })
+        .unwrap();
     let (dir, host) = scripted(0, 0);
     let out = attempt_from_driver(
         &db,
@@ -440,6 +452,12 @@ async fn a_helper_that_failed_before_any_work_moves_to_the_next_lane() {
     };
     assert!(kinds("hs-old").contains(&EVENT_TO.to_string()));
     assert!(kinds(&moved.session).contains(&EVENT_FROM.to_string()));
+    let helpers = db.with_conn(|c| hq_db::goals::helpers(c, &goal)).unwrap();
+    assert_eq!(
+        helpers.iter().map(|h| &h.session_id).collect::<Vec<_>>(),
+        [&moved.session],
+        "the goal goes on watching the work where it went"
+    );
     assert!(calls(&dir).contains("workspace close"));
 }
 

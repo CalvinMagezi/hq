@@ -34,6 +34,10 @@ struct Hands {
     asking: Mutex<Option<String>>,
     /// Since when the helpers' screens have not changed.
     quiet: Mutex<Option<i64>>,
+    /// The limit or sign-in failure the helpers' screens end in.
+    failed: Mutex<Option<&'static str>>,
+    /// The helpers changed nothing.
+    clean: Mutex<bool>,
 }
 
 impl Hands {
@@ -51,6 +55,8 @@ impl Hands {
             waiting: Mutex::default(),
             asking: Mutex::default(),
             quiet: Mutex::default(),
+            failed: Mutex::default(),
+            clean: Mutex::default(),
         }
     }
 }
@@ -110,6 +116,14 @@ impl Crew for Hands {
 
     async fn quiet_since(&self, _session: &str) -> Option<i64> {
         *self.quiet.lock().unwrap()
+    }
+
+    async fn lane_failure(&self, _session: &str) -> Option<&'static str> {
+        *self.failed.lock().unwrap()
+    }
+
+    async fn untouched(&self, _session: &str) -> bool {
+        *self.clean.lock().unwrap()
     }
 
     async fn asking(&self, _session: &str) -> Option<String> {
@@ -737,6 +751,71 @@ async fn a_helper_that_shows_nothing_for_hours_is_replaced() {
             .with_conn(|c| t::list_comments(c, &step[0].task_id))
             .unwrap();
     assert!(said.iter().any(|c| c.body.contains("showed nothing new")));
+}
+
+#[tokio::test]
+async fn a_helper_stopped_at_its_usage_limit_is_replaced_and_its_start_given_back() {
+    let l = Loop::new();
+    let id = l.w.started(guests(20)).await;
+    l.pass().await;
+    let now = chrono::Utc::now().timestamp();
+    *l.hands.quiet.lock().unwrap() = Some(now);
+    *l.hands.failed.lock().unwrap() = Some("it ran into a usage or rate limit");
+    *l.hands.clean.lock().unwrap() = true;
+    l.pass_at(600).await;
+    assert!(
+        l.hands.stopped.lock().unwrap().is_empty(),
+        "moving it to another agent is tried first"
+    );
+    l.pass_at(1000).await;
+    assert_eq!(*l.hands.stopped.lock().unwrap(), ["helper-1"]);
+    assert_eq!(l.hands.jobs.lock().unwrap().len(), 2);
+    assert_eq!(l.w.goal(&id).starts_used, 1, "only the second one counts");
+    let step = l.w.db.with_conn(|c| goals::tasks(c, &id)).unwrap();
+    let said =
+        l.w.db
+            .with_conn(|c| t::list_comments(c, &step[0].task_id))
+            .unwrap();
+    assert!(
+        said.iter()
+            .any(|c| c.body.contains("it ran into a usage or rate limit")),
+        "the next helper hears what stopped the last"
+    );
+}
+
+#[tokio::test]
+async fn a_helper_that_did_nothing_for_a_while_is_replaced_and_one_that_did_is_not() {
+    for (clean, jobs) in [(true, 2), (false, 1)] {
+        let l = Loop::new();
+        l.w.started(guests(20)).await;
+        l.pass().await;
+        *l.hands.quiet.lock().unwrap() = Some(chrono::Utc::now().timestamp());
+        *l.hands.clean.lock().unwrap() = clean;
+        l.pass_at(900).await;
+        assert!(l.hands.stopped.lock().unwrap().is_empty(), "too soon");
+        l.pass_at(1500).await;
+        assert_eq!(l.hands.jobs.lock().unwrap().len(), jobs, "clean: {clean}");
+    }
+}
+
+#[tokio::test]
+async fn a_goal_says_what_is_holding_each_step_up() {
+    let l = Loop::new();
+    let mut args = guests(20);
+    args["in_scope"] = json!({"hosts": ["air", "laptop"], "folders": ["/work/a", "/work/b"]});
+    let id = l.w.started(args).await;
+    *l.hands.broken.lock().unwrap() = true;
+    l.pass().await;
+    let now = chrono::Utc::now().timestamp();
+    let goal = l.w.goal(&id);
+    let held = super::super::blockers::of(&l.w.db, &goal, now).unwrap();
+    assert_eq!(held[0].step, "Find guests in farming");
+    assert_eq!(
+        held[0].why,
+        "No helper could start. Air: the helper program is not there; laptop: the helper \
+         program is not there"
+    );
+    assert_eq!(held[0].next, "HQ keeps trying every minute.");
 }
 
 #[tokio::test]

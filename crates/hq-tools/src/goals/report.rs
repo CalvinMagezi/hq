@@ -20,6 +20,8 @@ const FIRST_LOOK_SECS: i64 = 24 * 3600;
 /// How much of a title or a reason one line carries.
 const TITLE_CHARS: usize = 80;
 const WHY_CHARS: usize = 200;
+/// How many of the things holding a goal up one message names.
+const SAID_BLOCKERS: usize = 2;
 /// More than this in one message is cut to the newest.
 const MAX_LINES: usize = 8;
 
@@ -234,6 +236,9 @@ struct Standing {
     head: String,
     /// The part of the goal still open, and the steps moving it. Empty once work has stopped.
     ahead: Vec<String>,
+    /// What holds steps up. It can carry words a helper wrote, so it goes in the owner's
+    /// messages and never into what a model is told.
+    held: Vec<String>,
     from_you: String,
 }
 
@@ -241,7 +246,7 @@ impl Standing {
     /// The lines every message ends with.
     fn rest(&self) -> String {
         let mut out = String::new();
-        for line in &self.ahead {
+        for line in self.ahead.iter().chain(&self.held) {
             out.push_str(&format!("\n{line}"));
         }
         out.push_str(&format!("\nFrom you: {}", self.from_you));
@@ -261,6 +266,11 @@ fn standing(c: &Connection, goal: &Goal, tasks: &[GoalTask], now: i64) -> Result
     };
     let helpers = goals::helpers(c, &goal.id)?;
     let mut ahead = Vec::new();
+    let mut held = Vec::new();
+    let waiting = hq_db::owner_asks::waiting(c, now)?;
+    let asked = waiting.iter().any(|w| {
+        parse_key(&w.ask.dedup_key).is_some_and(|(k, g, _, _)| k == "blocked" && g == goal.id)
+    });
     if goal.state.is_running() {
         let open = goal
             .spec
@@ -276,12 +286,24 @@ fn standing(c: &Connection, goal: &Goal, tasks: &[GoalTask], now: i64) -> Result
             ));
         }
         ahead.push(format!("Next: {}.", next(c, goal, tasks)?));
+        held = super::blockers::read(c, goal, asked, now)?
+            .into_iter()
+            .take(SAID_BLOCKERS)
+            .map(|b| {
+                format!(
+                    "Held up: {}: {}. {}",
+                    b.step,
+                    b.why.trim_end_matches('.'),
+                    b.next
+                )
+            })
+            .collect();
         if let Some(why) = &goal.hold_new {
             ahead.push(format!("On hold ({why}): no new step starts."));
         }
     }
     // A goal's own cards, and the cards of the helpers working for it.
-    let cards: Vec<String> = hq_db::owner_asks::waiting(c, now)?
+    let cards: Vec<String> = waiting
         .into_iter()
         .filter(|w| {
             let key = &w.ask.dedup_key;
@@ -305,6 +327,7 @@ fn standing(c: &Connection, goal: &Goal, tasks: &[GoalTask], now: i64) -> Result
     Ok(Standing {
         head,
         ahead,
+        held,
         from_you,
     })
 }
@@ -382,7 +405,8 @@ pub fn step_brief(db: &Database, task_id: &str, now: i64) -> Result<Option<Strin
     };
     db.with_conn(|c| {
         let tasks = goals::tasks(c, &goal.id)?;
-        let now_at = standing(c, &goal, &tasks, now)?;
+        let mut now_at = standing(c, &goal, &tasks, now)?;
+        now_at.held.clear();
         Ok(Some(format!(
             "This session works the step \"{step}\" of the owner's goal \"{title}\" ({id}). The \
              owner follows the goal, not the session. Write your reply in plain words and in this \
@@ -424,7 +448,7 @@ pub(super) fn titled(text: &str, tasks: &[GoalTask]) -> String {
 
 /// One clean line, at most `max` characters, with no closing full stop. Reasons can carry text a
 /// helper wrote, so control and hidden characters are dropped.
-fn clip(text: &str, max: usize) -> String {
+pub(super) fn clip(text: &str, max: usize) -> String {
     let flat: String = text
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })

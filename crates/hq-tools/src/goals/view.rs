@@ -75,7 +75,14 @@ fn standing(goal: &Goal, cards: usize, helpers: usize) -> &'static str {
 
 /// What is happening on a goal: the helpers on it now, the step that comes after, and when
 /// anything was last written down.
-fn happening(db: &Database, goal: &Goal, tasks: &[GoalTask], cards: usize) -> Result<Value> {
+fn happening(
+    db: &Database,
+    goal: &Goal,
+    tasks: &[GoalTask],
+    cards: usize,
+    now: i64,
+) -> Result<Value> {
+    let blockers = super::blockers::of(db, goal, now)?;
     db.with_conn(|c| {
         let helpers = goals::helpers(c, &goal.id)?;
         let mut working = Vec::new();
@@ -97,6 +104,7 @@ fn happening(db: &Database, goal: &Goal, tasks: &[GoalTask], cards: usize) -> Re
         Ok(json!({
             "kind": standing(goal, cards, helpers.len()),
             "working": working,
+            "blockers": blockers,
             "next": next.filter(|_| goal.state.is_running()).map(|t| t.title.as_str()),
             "updated_at": goals::events(c, &goal.id, 1)?.first().map(|e| e.at),
         }))
@@ -117,7 +125,7 @@ pub fn summary(db: &Database, goal: &Goal, now: i64) -> Result<Value> {
         .collect();
     providers.sort_unstable();
     providers.dedup();
-    let now_at = happening(db, goal, &tasks, waits.len())?;
+    let now_at = happening(db, goal, &tasks, waits.len(), now)?;
     Ok(json!({
         "id": goal.id,
         "title": goal.spec.title,

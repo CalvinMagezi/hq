@@ -5055,6 +5055,7 @@ export const en = {
   goals_now_met: "Done. Every part passed its check.",
   goals_now_dropped: "Dropped",
   goals_now_nothing_needed: "You have nothing to do.",
+  goals_blockers: "What is holding it up",
   goals_updated: "Last update {age}",
   goals_progress: "Progress",
   goals_parts_done: "{done} of {total} parts done",

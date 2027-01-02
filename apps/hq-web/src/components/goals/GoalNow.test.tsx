@@ -23,4 +23,15 @@ describe('the first card of a goal', () => {
     expect(html).toContain('Claude Code on laptop')
     expect(html).toContain('You have nothing to do.')
   })
+
+  test('says what is holding a step up, and whether it is on the owner', () => {
+    const html = page({
+      kind: 'idle',
+      blockers: [{ step: 'Book the hall', why: 'No helper could start.', next: 'Wake that computer and keep it online.', you: true }],
+    })
+    expect(html).toContain('What is holding it up')
+    expect(html).toContain('No helper could start.')
+    expect(html).toContain('Wake that computer and keep it online.')
+    expect(html).not.toContain('You have nothing to do.')
+  })
 })

@@ -199,7 +199,7 @@ async fn close_helpers(env: &Env<'_>, goal: &Goal) -> Result<()> {
             let Some(task) = tasks.iter().find(|x| x.task_id == h.task_id) else {
                 continue;
             };
-            let opening = waited.is_some_and(|w| watch::opening_question(env, &h, w));
+            let mut free_start = waited.is_some_and(|w| watch::opening_question(env, &h, w));
             let why = match waited.filter(|s| *s >= resume::PROMPT_WAIT_SECS) {
                 Some(waited) => {
                     let harness = env
@@ -217,8 +217,11 @@ async fn close_helpers(env: &Env<'_>, goal: &Goal) -> Result<()> {
                             .unwrap_or_default()
                     )
                 }
-                None => match watch::silent(env, &h.session_id).await? {
-                    Some(why) => why,
+                None => match watch::silent(env, goal, &h, waited.is_some()).await? {
+                    Some(stopped) => {
+                        free_start = stopped.never_began;
+                        stopped.why
+                    }
                     None => {
                         watch::long_running(env, goal, task, &h)?;
                         continue;
@@ -230,7 +233,7 @@ async fn close_helpers(env: &Env<'_>, goal: &Goal) -> Result<()> {
             env.db
                 .with_conn(|c| goals::end_helper(c, &h.session_id, env.now))?;
             watch::got_stuck(env, &env.goal(&goal.id)?, task, &h, &why)?;
-            if opening {
+            if free_start {
                 watch::never_began(env, &env.goal(&goal.id)?, task, &h)?;
             }
             continue;
@@ -548,8 +551,11 @@ async fn hand_out(env: &Env<'_>, goal: &Goal) -> Result<()> {
         let avoid = resume::avoid(env, goal, &task.task_id)?;
         let needs = resume::needs(env, task)?;
         let built_on = env.db.with_conn(|c| goals::built_on(c, &task.task_id))?;
-        let (mut why, mut wait, mut started) = (String::new(), false, false);
-        for (host, cwd) in resume::places(&goal.spec.in_scope) {
+        let (mut why, mut wait, mut started) = (Vec::new(), false, false);
+        // The first pairings are each computer with its own folder: what they say is the reason.
+        // The rest try folders listed for another computer, which mostly are not there.
+        let own = goal.spec.in_scope.hosts.len().max(1);
+        for (i, (host, cwd)) in resume::places(&goal.spec.in_scope).into_iter().enumerate() {
             let job = Job {
                 goal_id: goal.id.clone(),
                 task_id: task.task_id.clone(),
@@ -586,7 +592,11 @@ async fn hand_out(env: &Env<'_>, goal: &Goal) -> Result<()> {
                 }
                 // A computer that is away reads as having no room, so the next one is asked.
                 Err(NotStarted::Wait(_)) => wait = true,
-                Err(NotStarted::Failed(e)) => why = e,
+                Err(NotStarted::Failed(e)) => {
+                    if i < own {
+                        why.push(resume::on_computer(job.host.as_deref(), &e));
+                    }
+                }
             }
         }
         if !started && wait {
@@ -594,7 +604,7 @@ async fn hand_out(env: &Env<'_>, goal: &Goal) -> Result<()> {
         }
         if !started {
             failed += 1;
-            resume::not_started(env, goal, task, &why)?;
+            resume::not_started(env, goal, task, &why.join("; "))?;
         }
     }
     Ok(())
