@@ -296,6 +296,18 @@ pub fn set_post_cursor(conn: &Connection, id: &str, post: i64) -> Result<()> {
     Ok(())
 }
 
+/// Whether a goal that is running reports into the chat `thread_id`.
+pub fn running_in(conn: &Connection, thread_id: &str) -> Result<bool> {
+    let mut stmt = conn.prepare("SELECT state FROM goals WHERE thread_id = ?1")?;
+    let states = stmt.query_map([thread_id], |r| r.get::<_, String>(0))?;
+    for state in states {
+        if State::parse(&state?).is_some_and(State::is_running) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// An interview asks at most six questions on at most two cards. `scope` is the chat, `asked` the
 /// number of questions on the card about to be made. `None` when no goal draft of this chat is
 /// being clarified, or the card fits.

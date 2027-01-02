@@ -63,9 +63,12 @@ pub(super) fn replying(db: &hq_db::Database, turns: &HashMap<String, ChatTurnSlo
     turns.keys().filter(|t| is_stream(db, t)).count() as i64
 }
 
-/// Whether a helper of this job still has something to say.
+/// Whether there is more to come in this job: a helper of it still has something to say, or it is
+/// a goal's job and the goal is running.
 fn still_on_it(c: &rusqlite::Connection, thread_id: &str) -> anyhow::Result<bool> {
-    Ok(helpers_pending(c, thread_id)? || streams::helper_driven(c, thread_id)?)
+    Ok(helpers_pending(c, thread_id)?
+        || streams::helper_driven(c, thread_id)?
+        || hq_db::goals::running_in(c, thread_id)?)
 }
 
 /// Saves the message in the main chat with its card, and starts the reply in a new stream. The

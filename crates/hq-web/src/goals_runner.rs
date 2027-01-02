@@ -344,8 +344,7 @@ fn weekly(state: &WsState) {
     }
 }
 
-/// Says in chat what is new about the goals. A chat with a reply under way hears it next time, so
-/// the line does not land in the middle of it.
+/// Says in chat what is new about the goals (`ws/goal_job.rs`).
 pub(crate) fn report(state: &WsState) {
     // Composed, posted and marked as one, so two callers cannot say the same thing.
     static ONE: Mutex<()> = Mutex::new(());
@@ -359,13 +358,6 @@ pub(crate) fn report(state: &WsState) {
         }
     };
     for update in updates {
-        let replying = state
-            .active_chat_turns
-            .try_read()
-            .map_or(true, |turns| turns.contains_key(&update.thread_id));
-        if replying {
-            continue;
-        }
         // A notice: the owner reads it, and no model is shown it as something HQ said in a turn.
         let meta = json!({
             (hq_db::chat::NOTICE_KEY): {
@@ -374,8 +366,7 @@ pub(crate) fn report(state: &WsState) {
                 "goal": update.goal_id,
             }
         });
-        if crate::ws::post_assistant_message(state, &update.thread_id, &update.text, &meta)
-            .is_some()
+        if crate::ws::post_goal_update(state, &update, &meta)
             && let Err(e) = hq_tools::goals::report::said(&state.db, &update, now)
         {
             tracing::warn!(error = %format!("{e:#}"), "goals: could not mark a report as said");
@@ -491,6 +482,82 @@ mod tests {
                 ))
                 .unwrap()
         );
+    }
+
+    #[test]
+    fn a_goal_reports_into_its_own_job_and_the_main_chat_hears_what_needs_the_owner() {
+        let vault = std::env::temp_dir().join(format!("hq-goals-test-{}", uuid::Uuid::new_v4()));
+        let state = Arc::new(WsState::new(vault, None));
+        let now = chrono::Utc::now().timestamp();
+        let log = |kind: &str, text: &str| {
+            state
+                .db
+                .with_conn(|c| hq_db::goals::log(c, "goal-1", kind, text, now))
+                .unwrap();
+            report(&state);
+        };
+        let said = |thread: &str| {
+            state
+                .db
+                .with_conn(|c| hq_db::chat::get_messages(c, thread, 50))
+                .unwrap()
+        };
+        let main = state
+            .db
+            .with_conn(|c| {
+                let spec: Spec = serde_json::from_value(serde_json::json!({
+                    "title": "A list of guests worth inviting",
+                    "why": "Better guests",
+                    "area": "experiment",
+                    "done": [{"text": "they pass", "check": {"kind": "count"}, "target": 2}],
+                    "first_steps": [],
+                    "ends_in_days": 30,
+                    "review_every_days": 14,
+                    "helpers_at_once": 2,
+                    "owner_reserve_percent": 30.0,
+                }))?;
+                let goal = hq_db::goals::insert(c, &spec, State::Ready, None, now)?;
+                hq_db::goals::transition(c, &goal.id, &[State::Ready], State::Active, None, now)?;
+                Ok(hq_db::chat::main_thread(c)?.thread_id)
+            })
+            .unwrap();
+        log("started", "Started.");
+        let job = state
+            .db
+            .with_conn(hq_db::streams::unfinished)
+            .unwrap()
+            .remove(0);
+        assert_eq!(said(&main).len(), 1);
+        assert_eq!(said(&job.thread_id).len(), 1);
+        assert!(
+            state
+                .db
+                .with_conn(|c| hq_db::goals::running_in(c, &job.thread_id))
+                .unwrap()
+        );
+
+        log("passed", "A step passed its check.");
+        assert_eq!(said(&main).len(), 1, "progress stays in the job");
+        assert_eq!(said(&job.thread_id).len(), 2);
+
+        log("stuck", "the sign-in has ended");
+        assert_eq!(said(&main).len(), 2, "what needs the owner comes out");
+        assert!(said(&main)[1].content.contains("I need you"));
+
+        state
+            .db
+            .with_conn(|c| {
+                hq_db::goals::transition(c, "goal-1", &[State::Active], State::Met, None, now)
+            })
+            .unwrap();
+        log("met", "Every part passed.");
+        assert_eq!(said(&main).len(), 3);
+        let ended = state
+            .db
+            .with_conn(|c| hq_db::streams::of(c, &job.thread_id))
+            .unwrap()
+            .unwrap();
+        assert_eq!(ended.status, hq_db::streams::DONE);
     }
 
     #[test]

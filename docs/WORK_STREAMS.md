@@ -58,7 +58,9 @@ not fill the chat.
   stays where it was started.
 - Stop ends the reply that is running, not the job's helpers, so the job stays open.
 
-The move is `hq-web/src/ws/worker.rs`.
+The move is `hq-web/src/ws/worker.rs`. A running goal has a job the same way, made with its first
+update (`hq-web/src/ws/goal_job.rs`, `docs/GOALS.md`). It stays open while the goal runs. The line
+that says a job started sends no notification.
 
 ## Following what is running
 

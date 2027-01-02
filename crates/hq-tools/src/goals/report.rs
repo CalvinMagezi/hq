@@ -34,7 +34,21 @@ pub struct Update {
     pub text: String,
     /// The last event this message covers.
     pub upto: i64,
+    /// It needs the owner or says the goal ended, so it is not left in the goal's job.
+    pub for_owner: bool,
 }
+
+/// The events the owner is told of in the main chat, and not only in the goal's job.
+const FOR_OWNER: [&str; 8] = [
+    "stuck",
+    "out_of_starts",
+    "widen",
+    "first_three",
+    "review",
+    "met",
+    "paused",
+    "dropped",
+];
 
 /// What is waiting to be said, at most one message per goal. A goal whose new events are not worth
 /// a line is marked as said here.
@@ -69,7 +83,18 @@ fn one(c: &Connection, goal: &Goal, now: i64) -> Result<Option<Update>> {
     let tasks = goals::tasks(c, &goal.id)?;
     let upto = events.last().map_or(after, |e| e.id);
 
+    // A goal followed in the main chat reports into a job of its own, made with its first message.
+    let in_topic = match goal.thread_id.as_deref() {
+        Some(thread) => hq_db::topics::chat::topic_of(c, thread)?.is_some(),
+        None => false,
+    };
+    let has_job = match goal.thread_id.as_deref() {
+        Some(thread) => hq_db::streams::of(c, thread)?.is_some(),
+        None => false,
+    };
+
     let mut started = false;
+    let mut for_owner = false;
     let mut lines: Vec<String> = Vec::new();
     for e in &events {
         if e.event.kind == "started" {
@@ -83,13 +108,21 @@ fn one(c: &Connection, goal: &Goal, now: i64) -> Result<Option<Update>> {
             && !lines.contains(&line)
         {
             lines.push(line);
+            for_owner |= FOR_OWNER.contains(&e.event.kind.as_str());
         }
     }
 
     let title = clip(&goal.spec.title, TITLE_CHARS);
     let quiet = goal.state == State::Active && last.is_none_or(|(_, at)| now - at >= QUIET_SECS);
     let text = if started {
-        Some(opening(c, goal, &tasks, &lines, &title, now)?)
+        let closing = match in_topic {
+            true => "I'll write here as steps are taken up, pass or get stuck.",
+            false => {
+                "Its updates go in the goal's own job. I'll write in this chat when it needs you \
+                 or ends."
+            }
+        };
+        Some(opening(c, goal, &tasks, &lines, &title, now)? + "\n" + closing)
     } else if !lines.is_empty() || quiet {
         let now_at = standing(c, goal, &tasks, now)?;
         let mut text = format!("Goal \"{title}\" ({}): {}.", goal.id, now_at.head);
@@ -107,6 +140,14 @@ fn one(c: &Connection, goal: &Goal, now: i64) -> Result<Option<Update>> {
         None
     };
 
+    let moving = !started && !in_topic && !has_job;
+    let text = text.map(|text| match moving {
+        true => format!(
+            "{text}\nFrom here this goal's updates go in its own job. I'll write in this chat when \
+             it needs you or ends."
+        ),
+        false => text,
+    });
     let Some(text) = text else {
         // Nothing to say about these: move past them without restarting the quiet clock.
         if upto > after {
@@ -120,6 +161,7 @@ fn one(c: &Connection, goal: &Goal, now: i64) -> Result<Option<Update>> {
         thread_id,
         text,
         upto,
+        for_owner,
     }))
 }
 
@@ -152,7 +194,6 @@ fn opening(
     let now_at = standing(c, goal, tasks, now)?;
     text.push_str(&format!("\nWhere it stands: {}.", now_at.head));
     text.push_str(&now_at.rest());
-    text.push_str("\nI'll write here as steps are taken up, pass or get stuck.");
     Ok(text)
 }
 

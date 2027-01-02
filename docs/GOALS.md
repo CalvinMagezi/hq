@@ -182,8 +182,13 @@ Never send a message, merge, buy, delete or change settings for a goal. Only the
   handed in, passes, gets stuck or needs you, and when the goal is met or paused. If an active goal
   has said nothing for 6 hours it says where it stands. Every one of these messages says whether
   the goal is met (parts passed out of the total), what just finished, what is next and whether a
-  card waits on you. They are built from the goal's own record with no model call, go to the
-  goal's topic chat, or else the main one, and wait while a reply is being written there.
+  card waits on you. They are built from the goal's own record with no model call and wait while
+  a reply is being written where they go.
+- **Where those updates go.** A goal followed from the main chat has a job of its own
+  (`docs/WORK_STREAMS.md`): the main chat gets one card for it, and every update goes inside. The
+  main chat hears again only when the goal needs you (stuck, out of helper starts, a wider scope,
+  a check-in, the first results) or when it is met, paused or dropped. A goal set up in a topic
+  reports into that topic as before.
 - **Helpers.** A helper whose goal step is handed in is closed without a chat reply about the
   session: the goal checks the work and says so. When a chat does have to steer a goal's helper,
   its reply is told to speak of the goal in plain words.
