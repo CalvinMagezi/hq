@@ -124,6 +124,13 @@ class BridgeReducerTest {
         assertNull(fold(BridgeEvent.ConnectorDisabled, from = on).connector)
     }
 
+    @Test fun aHeldConnectionIsTurnedBackOnOnlyWhenTheBridgeSaysItWas() {
+        val held = ConnectorGrant("g1", "Claude", "Claude", "full", null, held = true)
+        val on = fold(BridgeEvent.ConnectorStatus(true, "https://x.edge.example.com", null, listOf(held)))
+        assertEquals(listOf(held), fold(BridgeEvent.ConnectorResumed("g1", false), from = on).connector?.grants)
+        assertEquals(listOf(held.copy(held = false)), fold(BridgeEvent.ConnectorResumed("g1", true), from = on).connector?.grants)
+    }
+
     @Test fun theWindowAndTheGrantsFollowTheBridgesWords() {
         val grant = ConnectorGrant("g1", "Claude", "Claude", "full", null)
         val on = fold(BridgeEvent.ConnectorStatus(true, "https://x.edge.example.com", null, listOf(grant)))

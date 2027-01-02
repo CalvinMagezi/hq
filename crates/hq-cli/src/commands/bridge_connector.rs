@@ -1,11 +1,12 @@
 //! The owner's controls for the Claude connector on the `hq bridge run` loop (`connector_status`,
-//! `connector_arm`, `connector_disarm`, `connector_revoke`, `connector_off`): what `hq connector`
+//! `connector_arm`, `connector_disarm`, `connector_revoke`, `connector_resume`, `connector_off`):
+//! what `hq connector`
 //! does on a machine with a shell, for a phone that has none. Protocol: `docs/HQ_MOBILE.md`.
 
 use super::Control;
 use anyhow::{Result, bail};
 use hq_core::config::HqConfig;
-use hq_db::{Database, mcp_connector as store};
+use hq_db::{Database, copy_hold, mcp_connector as store};
 use serde_json::{Value, json};
 
 const DEFAULT_ARM_MINUTES: i64 = 10;
@@ -39,7 +40,7 @@ fn status_event(db: &Database, config: &HqConfig, at: i64) -> Result<Value> {
         .map(|g| {
             json!({
                 "id": g.id, "label": g.label, "client": g.client_name, "scope": g.grant_scope,
-                "last_used_at": g.last_used_at,
+                "last_used_at": g.last_used_at, "held": g.held,
             })
         })
         .collect();
@@ -90,6 +91,20 @@ impl Control {
                     .await
             }
             Err(e) => self.fail("connector_revoke", format!("{e:#}")).await,
+        }
+    }
+
+    pub(super) async fn connector_resume(&self, id: String) {
+        let result = self
+            .bridge
+            .db()
+            .with_conn(|c| copy_hold::resume_grant(c, &id, now()));
+        match result {
+            Ok(changed) => {
+                self.emit(json!({"event": "connector_resumed", "id": id, "changed": changed}))
+                    .await
+            }
+            Err(e) => self.fail("connector_resume", format!("{e:#}")).await,
         }
     }
 

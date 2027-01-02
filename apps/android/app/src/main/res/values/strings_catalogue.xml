@@ -7422,6 +7422,8 @@
     <string name="act_paused">Paused</string>
     <string name="act_pause">Pause</string>
     <string name="act_resume">Resume</string>
+    <string name="act_held">On hold since HQ was moved or restored. Turn it back on only if you still want it.</string>
+    <string name="act_turn_back_on">Turn back on</string>
     <string name="act_disconnect">Disconnect</string>
     <string name="act_disconnect_sure">Disconnect for good</string>
     <string name="act_disconnect_note">To come back, it must be connected again from its app.</string>

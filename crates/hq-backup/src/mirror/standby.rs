@@ -115,7 +115,8 @@ fn lock(dir: &Path) -> Result<File> {
 }
 
 /// Writes the copy in `dir` out as a new vault at `into`, for a take-over. Every chunk is checked
-/// against what the hub said it holds, and the database must be sound and not from a newer HQ.
+/// against what the hub said it holds, and the database must be sound and not from a newer HQ. Its
+/// connections are held (`hq_db::copy_hold`), since a copy cannot know what was disconnected since.
 /// Returns when the copy was current, in unix milliseconds. Leaves nothing at `into` on failure.
 pub fn export(dir: &Path, into: &Path) -> Result<i64> {
     let none = "no whole copy of the hub is kept here yet";
@@ -432,6 +433,9 @@ impl Standby {
                 newer.join(", ")
             )));
         }
+        // The hub may have disconnected something after this copy was made.
+        hq_db::copy_hold::hold_file(&db)
+            .map_err(|e| BackupError::Database(format!("holding its connections: {e:#}")))?;
         Ok(())
     }
 

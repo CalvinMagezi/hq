@@ -5,7 +5,8 @@
 //! The grant row travels in every backup, so a hub that took over from an older copy still holds
 //! the key and accepts a token its predecessor issued after that copy was taken. Without this, a
 //! connection that refreshed in the last quarter hour before a failover would be refused and ask
-//! to connect again (`docs/techdebt/connector-grants-after-failover.md` for what a copy still cannot carry).
+//! to connect again. A copy cannot know what was disconnected since, so a restored grant is held
+//! until the owner turns it back on (`crate::copy_hold`), and the token then works unchanged.
 //!
 //! The counter on the grant is the newest one handed out. A token at that counter, or above it
 //! (issued by a hub whose copy is older), is spent now and answered with the next. One just below
@@ -69,13 +70,14 @@ struct State {
     counter: i64,
     refreshed_at: i64,
     replayed: Option<i64>,
+    held: bool,
 }
 
 fn load(conn: &Connection, grant_id: &str) -> Result<Option<State>> {
     Ok(conn
         .query_row(
             "SELECT client_id, resource, scope, revoked_at IS NOT NULL, refresh_key,
-                    refresh_counter, refresh_at, replayed_counter
+                    refresh_counter, refresh_at, replayed_counter, hold IS NOT NULL
              FROM mcp_oauth_grants WHERE id = ?1",
             params![grant_id],
             |r| {
@@ -88,6 +90,7 @@ fn load(conn: &Connection, grant_id: &str) -> Result<Option<State>> {
                     counter: r.get(5)?,
                     refreshed_at: r.get(6)?,
                     replayed: r.get(7)?,
+                    held: r.get(8)?,
                 })
             },
         )
@@ -169,6 +172,12 @@ pub(super) fn refresh(
     let n = parsed.counter;
     let within_grace = now - state.refreshed_at <= REUSE_GRACE_SECS;
     let usable = state.client_id == client_id && resource.is_none_or(|r| r == state.resource);
+    // Before any counting: a held grant's counter comes from a copy and is not judged against.
+    if state.held && usable {
+        return Ok(Refresh::Held {
+            grant_id: parsed.grant_id.clone(),
+        });
+    }
     // What this token is: the next one to spend, or a retry of the one just spent, or an old copy.
     let (next, replay) = if n >= state.counter {
         (n + 1, None)

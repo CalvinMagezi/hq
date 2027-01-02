@@ -29,5 +29,7 @@ class MovedTest {
         // From the live copy, the old hub is let keep one of this HQ; with no hub there is nobody to let.
         assertEquals(listOf("hq", "bridge", "take-over", "--from", "/v", "--hub", peer, "--keep-copy"), Takeover.claimArgs("hq", "/v", peer, keepCopy = true))
         assertEquals(listOf("hq", "bridge", "take-over", "--from", "/v"), Takeover.claimArgs("hq", "/v", null, keepCopy = true))
+        // Only a planned move brings connected apps back without the owner saying so.
+        assertEquals(listOf("hq", "bridge", "take-over", "--from", "/v", "--hub", peer, "--planned"), Takeover.claimArgs("hq", "/v", peer, planned = true))
     }
 }

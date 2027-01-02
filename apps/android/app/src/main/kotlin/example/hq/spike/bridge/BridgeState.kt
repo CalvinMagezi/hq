@@ -231,6 +231,7 @@ object BridgeReducer {
         is BridgeEvent.ConnectorArmed -> s.copy(connector = s.connector?.copy(armedUntilMs = e.until * MS_PER_SEC))
         BridgeEvent.ConnectorDisarmed -> s.copy(connector = s.connector?.copy(armedUntilMs = null))
         is BridgeEvent.ConnectorRevoked -> s.copy(connector = s.connector?.let { c -> c.copy(grants = c.grants.filterNot { it.id == e.id }) })
+        is BridgeEvent.ConnectorResumed -> s.copy(connector = s.connector?.let { c -> c.copy(grants = c.grants.map { if (e.changed && it.id == e.id) it.copy(held = false) else it }) })
         is BridgeEvent.ConnectorOff -> s.copy(connector = s.connector?.copy(armedUntilMs = null, grants = emptyList()))
         is BridgeEvent.EdgeForgotten -> s.copy(edge = EdgeState.Idle, edgeInfo = null, edgeAlso = emptyList())
         is BridgeEvent.Site -> s.copy(site = if (e.on) SiteInfo(e.domain, e.port) else null, line = null, lineIsError = false)

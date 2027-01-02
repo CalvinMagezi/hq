@@ -143,6 +143,10 @@ resumed by hand. A paused agent's calls fail with a plain message naming the age
 revoked agent's key never works again. Neither touches any other key. Leases an agent holds expire
 on their own time-to-live; releasing them at revoke time comes with the lease work.
 
+A database restored from a backup or a live copy holds every key that was not revoked in it, since a
+revoke made after the copy is not there (`hq_db::copy_hold`). A held key reads as paused and is
+resumed the same way.
+
 ## Limits worth knowing
 
 - The key is a bearer secret. Do not put it in a note, a chat, or a repository. Keys are hashed at
