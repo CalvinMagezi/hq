@@ -2,6 +2,7 @@
 //! now, claimed in the same step, so two agents asking at once never take the same one.
 
 use super::hold::NOT_HELD;
+use super::jobs::JOB_OFFERABLE;
 use super::*;
 
 /// Who is asking, and what they will accept.
@@ -91,6 +92,7 @@ fn select_next(
            AND (?4 IS NULL OR EXISTS (SELECT 1 FROM task_tags g WHERE g.task_id = t.id AND g.tag = ?4)) \
            AND (NOT ?5 OR NOT {code_work}) \
            AND {offerable} \
+           AND {JOB_OFFERABLE} \
          ORDER BY {PRIORITY_RANK_SQL}, t.due_date IS NULL, t.due_date, t.created_at, t.id LIMIT ?6",
         code_work = code_work_sql("t"),
         offerable = crate::goals::OFFERABLE

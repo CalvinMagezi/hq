@@ -227,7 +227,7 @@ fn is_reserved_actor(actor: &str) -> bool {
         || lower == super::rollup::ROLLUP_ACTOR
 }
 
-fn hash_token(token: &str) -> String {
+pub(super) fn hash_token(token: &str) -> String {
     Sha256::digest(token.as_bytes())
         .iter()
         .map(|b| format!("{b:02x}"))
@@ -624,8 +624,11 @@ pub fn claim(
             hq_core::refuse!("{why}");
         }
         for held in holders {
-            if !same_holder(&held, who, &actor) && !takeover {
-                hq_core::refuse!("{}", held_message(&task, &held));
+            if !same_holder(&held, who, &actor) {
+                if !takeover {
+                    hq_core::refuse!("{}", held_message(&task, &held));
+                }
+                super::jobs::refuse_takeover(conn, &task)?;
             }
             end_lease(conn, &held.id, "datetime('now')", END_SUPERSEDED)?;
         }
@@ -649,6 +652,11 @@ pub fn claim(
                 hash_token(&token)
             ],
         )?;
+        // Again, now that silent leases are closed: a lost attempt only shows once its lease is.
+        if let Some(why) = super::jobs::job_refusal(conn, &task.id)? {
+            hq_core::refuse!("{why}");
+        }
+        super::jobs::fence_claim(conn, &task.id, &hash_token(&token))?;
         let ctx = WriteCtx {
             actor: Some(&actor),
             work_session_id: Some(&id),
@@ -823,7 +831,7 @@ pub fn release_session(
     })
 }
 
-fn release_lease(
+pub(super) fn release_lease(
     conn: &Connection,
     lease: WorkSession,
     status: Option<&str>,
@@ -1005,6 +1013,7 @@ pub fn open_for_session(
 ) -> Result<String> {
     close_for_session(conn, harness_session_id, END_SUPERSEDED)?;
     let id = format!("ws-{}", uuid::Uuid::new_v4().simple());
+    let token_hash = hash_token(&new_token());
     conn.execute(
         "INSERT INTO task_work_sessions \
          (id, task_id, actor, harness, host, cwd, harness_session_id, token_hash) \
@@ -1017,9 +1026,10 @@ pub fn open_for_session(
             clean_label(host),
             clean_label(cwd),
             harness_session_id,
-            hash_token(&new_token())
+            token_hash
         ],
     )?;
+    super::jobs::fence_claim(conn, task_id, &token_hash)?;
     surface(conn, task_id)?;
     changed_outside_tx(conn);
     Ok(id)
