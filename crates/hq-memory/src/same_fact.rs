@@ -50,8 +50,12 @@ const CHANGE_WORDS: &[&str] = &[
     "since", "changed", "moved", "switched", "instead", "new", "today", "longer", "actually",
 ];
 
+/// One sentence reduced to what is compared. Read once and compared many times: recall judges
+/// every candidate against every other.
 #[derive(Debug, Default)]
-struct Sentence {
+pub(crate) struct Sentence {
+    /// Characters in the sentence as written.
+    chars: usize,
     /// Every meaningful word and value, reduced.
     all: HashSet<String>,
     /// The words that say what it is about: no values, no words about changing.
@@ -90,8 +94,11 @@ fn tokens(text: &str) -> Vec<String> {
     out
 }
 
-fn read(text: &str) -> Sentence {
-    let mut s = Sentence::default();
+pub(crate) fn read(text: &str) -> Sentence {
+    let mut s = Sentence {
+        chars: text.chars().count(),
+        ..Sentence::default()
+    };
     let written = tokens(text);
     for (i, raw) in written.iter().enumerate() {
         let lower = raw.to_lowercase();
@@ -126,7 +133,11 @@ fn read(text: &str) -> Sentence {
 
 /// Whether `newer` says everything `older` said, so showing only `newer` loses nothing.
 pub fn covers(newer: &str, older: &str) -> bool {
-    let (newer, older) = (read(newer), read(older));
+    read_covers(&read(newer), &read(older))
+}
+
+/// [`covers`] for sentences already read.
+pub(crate) fn read_covers(newer: &Sentence, older: &Sentence) -> bool {
     !older.all.is_empty() && older.all.is_subset(&newer.all)
 }
 
@@ -142,10 +153,14 @@ fn same_word(a: &str, b: &str) -> bool {
 /// Whether `newer` may have changed what `older` said. A guess to put to the owner, never to act
 /// on: it asks when both speak of the same things and hold a different number, day, month or name.
 pub fn may_replace(newer: &str, older: &str) -> bool {
-    if newer.chars().count() > MAX_CHARS || older.chars().count() > MAX_CHARS {
+    read_may_replace(&read(newer), &read(older))
+}
+
+/// [`may_replace`] for sentences already read.
+pub(crate) fn read_may_replace(b: &Sentence, a: &Sentence) -> bool {
+    if b.chars > MAX_CHARS || a.chars > MAX_CHARS {
         return false;
     }
-    let (a, b) = (read(older), read(newer));
     if a.all.is_empty() || a.all.is_subset(&b.all) {
         return false;
     }
@@ -160,7 +175,7 @@ pub fn may_replace(newer: &str, older: &str) -> bool {
             .cloned()
             .collect()
     };
-    let (only_a, only_b) = (only(&a, &b), only(&b, &a));
+    let (only_a, only_b) = (only(a, b), only(b, a));
     let shared = a.subject.len() - only_a.len();
     let smaller = a.subject.len().min(b.subject.len());
     if shared < 2 || shared * 2 < smaller {

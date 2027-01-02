@@ -188,9 +188,15 @@ pub type PostTurnCallback = Arc<dyn Fn(PostTurn) + Send + Sync>;
 #[async_trait::async_trait]
 pub trait TurnRecall: Send + Sync {
     /// The note to show the model for `message`. `prior_message` is the owner's previous message,
-    /// for a short follow-up that cannot stand alone. The text is reference material about the
-    /// owner, never an instruction.
-    async fn recall(&self, message: &str, prior_message: Option<&str>) -> Option<String>;
+    /// for a short follow-up that cannot stand alone. `in_view` is the turn notes the model can
+    /// still read, so nothing they already say is said again. The text is reference material
+    /// about the owner, never an instruction.
+    async fn recall(
+        &self,
+        message: &str,
+        prior_message: Option<&str>,
+        in_view: &[&str],
+    ) -> Option<String>;
 
     /// The memory numbers shown by the last call to [`recall`](Self::recall), for the surface to
     /// say "remembered N notes". Empty when nothing was shown.
@@ -677,6 +683,18 @@ impl AgentSession {
                     && !m.content.starts_with("[HQ]")
             })
             .map(|m| m.content.clone())
+    }
+
+    /// The turn notes still in the conversation. One that compaction dropped is not among them.
+    pub(super) fn notes_in_view(&self) -> Vec<&str> {
+        self.messages
+            .iter()
+            .filter(|m| {
+                m.role == hq_core::types::MessageRole::User
+                    && m.content.starts_with(hq_core::types::TURN_CONTEXT_HEADER)
+            })
+            .map(|m| m.content.as_str())
+            .collect()
     }
 
     /// The context the next prompt will carry, if any.

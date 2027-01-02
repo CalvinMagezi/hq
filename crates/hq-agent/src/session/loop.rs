@@ -163,7 +163,9 @@ impl AgentSession {
         let recalled = match self.turn_recall.clone() {
             Some(recall) => {
                 let prior = self.previous_owner_message();
-                let block = recall.recall(text, prior.as_deref()).await;
+                let block = recall
+                    .recall(text, prior.as_deref(), &self.notes_in_view())
+                    .await;
                 let ids = if block.is_some() {
                     recall.last_shown()
                 } else {
