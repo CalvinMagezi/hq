@@ -106,7 +106,7 @@ pub fn run(config: &HqConfig, action: MachinesAction) -> Result<()> {
                 Some(file) => read_plan(&file)?.declared,
                 None => Default::default(),
             };
-            let mut ads = advertisements(&db, chrono::Utc::now().timestamp())?;
+            let mut ads = advertisements(&db)?;
             for ad in &mut ads {
                 ad.site_id = declared.get(&ad.node_id).and_then(|d| d.site_id.clone());
             }
@@ -208,12 +208,9 @@ fn read_plan(file: &Path) -> Result<Plan> {
 }
 
 /// Every machine HQ knows as an advertisement, from the registry alone: no machine is asked.
-fn advertisements(db: &Database, now: i64) -> Result<Vec<Advertisement>> {
+fn advertisements(db: &Database) -> Result<Vec<Advertisement>> {
     let running = db.with_conn(hq_db::harness_sessions_registry::count_active_by_host)?;
     let phone = hq_tools::machines::on_phone_hub();
-    if phone {
-        hq_tools::machines::own_device::look(db, now);
-    }
     Ok(hq_tools::machines::listed(db, phone)
         .into_iter()
         .map(|m| {
@@ -250,7 +247,7 @@ fn plan(config: &HqConfig, file: &Path, json: bool, out: &mut impl Write) -> Res
             let gib = config.agent_host.placement.need_gib();
             plan.compute_free_bytes
                 .get_or_insert((gib * f64::from(1u32 << 30)) as u64);
-            (advertisements(&db, now)?, now)
+            (advertisements(&db)?, now)
         }
     };
     let report = capability::decide(&plan, &devices, now);
