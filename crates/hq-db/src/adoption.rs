@@ -299,7 +299,7 @@ mod tests {
             params![OWNER_AGENT, NOW - 5],
         )
         .unwrap();
-        c.execute_batch(include_str!("../sql/304_tool_usage_operation.sql"))
+        c.execute_batch(include_str!("../sql/305_tool_usage_operation.sql"))
             .unwrap();
         let used = owner_tool_use(&c, 0, NOW).unwrap();
         assert_eq!(used.len(), 1);
