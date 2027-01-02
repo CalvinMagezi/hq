@@ -349,6 +349,30 @@ pub fn count_start(conn: &Connection, id: &str) -> Result<()> {
     Ok(())
 }
 
+/// Gives one start back: the helper it was spent on never got going.
+pub fn uncount_start(conn: &Connection, id: &str) -> Result<()> {
+    conn.execute(
+        "UPDATE goals SET starts_used = MAX(starts_used - 1, 0) WHERE id = ?1",
+        [id],
+    )?;
+    Ok(())
+}
+
+/// When the owner last gave the goal a fresh allowance of helper starts (0 if never), and how
+/// many starts were given back since.
+pub fn free_starts(conn: &Connection, id: &str) -> Result<(i64, i64)> {
+    let row = conn.query_row(
+        "WITH reset AS (SELECT id, at FROM goal_events WHERE goal_id = ?1 \
+             AND kind IN ('resumed', 'more_starts') ORDER BY id DESC LIMIT 1) \
+         SELECT COALESCE((SELECT at FROM reset), 0), \
+             (SELECT COUNT(*) FROM goal_events WHERE goal_id = ?1 AND kind = 'free_start' \
+              AND id > COALESCE((SELECT id FROM reset), 0))",
+        [id],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    Ok(row)
+}
+
 pub fn set_starts_used(conn: &Connection, id: &str, n: i64) -> Result<()> {
     conn.execute(
         "UPDATE goals SET starts_used = ?2 WHERE id = ?1",
@@ -847,6 +871,16 @@ pub fn posts_after(conn: &Connection, goal_id: &str, cursor: i64) -> Result<Vec<
         .query_map(params![goal_id, cursor], read_post)?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
+}
+
+/// Whether a helper session has posted anything to the goal.
+pub fn has_posted(conn: &Connection, id: &str, session: &str) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM goal_posts WHERE goal_id = ?1 \
+             AND author IN (?2, 'helper:' || ?2))",
+        [id, session],
+        |r| r.get(0),
+    )?)
 }
 
 #[derive(Debug, Clone, Serialize)]

@@ -382,8 +382,8 @@ pub fn met_card(title: &str, proof: &str) -> AskSpec {
 /// A goal with no helper starts left that is not paused: a helper is still listed as working, or
 /// no step can start yet.
 pub fn starts_card(title: &str, used_up: i64, working: usize) -> AskSpec {
-    let mut context = "Every helper started since you last set the goal going counts, including \
-                       ones that did no work."
+    let mut context = "Every helper that got going since you last set the goal going counts, even \
+                       one that finished nothing."
         .to_string();
     if working > 0 {
         context.push_str(&format!(
