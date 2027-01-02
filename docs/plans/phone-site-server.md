@@ -48,12 +48,20 @@ Read from the code, not tried on a phone.
   old release, and restore a backup made by that old release: a restore refuses a database from a
   newer HQ. So take a backup before every update and keep it with the old APK.
 
-## Is HQ the right program for a site register?
+## What a dairy app's offline entry can rely on
 
-Not on this evidence. HQ is a personal assistant: its note API is not a register (it keeps a resend
-id for 7 days and treats a changed resend as a repeat), it has no roles, and it uses hundreds of
-megabytes for a job that needs a few. The phone itself is a reasonable host. A register should be
-its own small program on it, with its own data and sign-in, sending HQ approved summaries.
+The register belongs inside the existing dairy app, with no second screen for entering data. That app
+was not read or run for this work, so what follows is only about the phone running HQ.
+
+- **It cannot count on HQ to serve it.** HQ's app listens on `127.0.0.1` only, so a second device
+  cannot open a page from the phone in a browser over Wi-Fi.
+- **It cannot count on HQ for an operator sign-in.** There is none: a paired device is the owner.
+- **It should keep its own records.** HQ's note API is not a register: it keeps a resend id for 7
+  days and treats a changed resend as a repeat.
+- **HQ can take approved summaries** from it, as notes. The dairy app should not need HQ to accept an
+  entry.
+
+Whether the phone can host the dairy app itself was not tested.
 
 ## The parked pack crate (`hq-pack`)
 
